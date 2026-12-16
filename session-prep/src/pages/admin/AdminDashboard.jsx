@@ -5,7 +5,7 @@ import { FiArrowLeft, FiArrowRight, FiLock, FiEye, FiEyeOff, FiAlertCircle, FiBo
 import { FaFire, FaMedal } from 'react-icons/fa';
 import { GiRose } from 'react-icons/gi';
 import { MdEmail, MdAdminPanelSettings } from "react-icons/md";
-import { FiShield, FiUserPlus, FiMail, FiKey, FiInfo } from "react-icons/fi";
+import { FiShield, FiUserPlus, FiMail, FiKey, FiInfo, FiUser } from "react-icons/fi";
 
 import { API_BASE_URL } from '../../config';
 const API_ADMIN = `${API_BASE_URL}/api/admin`;
