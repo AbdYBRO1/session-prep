@@ -1091,57 +1091,67 @@ export default function AdminDashboard({ subjects, onRefresh }) {
                   const canDelete =
                     adminInfo?.isSuper || !subj.createdBy || subj.createdBy === adminInfo?.email;
 
+                  const selectSubject = () => {
+                    setActiveSubjectId(subj.id);
+                    setEditingSubject(null);
+                  };
+
                   return (
                     <div
                       key={subj.id}
-                      className={`flex items-center gap-1 pl-3.5 pr-1.5 py-1.5 min-h-[52px] rounded-xl border transition ${isSelected
+                      className={`rounded-xl border transition ${isSelected
                           ? 'bg-primary text-bg-main border-primary shadow-sm'
                           : 'bg-bg-main/60 border-card hover:border-primary/60'
                         }`}
                     >
-                      {/* Левая часть: название предмета и автор друг под другом */}
-                      <button
-                        onClick={() => {
-                          setActiveSubjectId(subj.id);
-                          setEditingSubject(null);
-                        }}
-                        aria-current={isSelected ? 'true' : undefined}
-                        className="text-left flex-1 min-w-0 py-1.5 cursor-pointer"
-                      >
-                        <div className={`text-sm truncate ${isSelected ? 'font-bold' : 'font-medium'}`}>
-                          {subj.title}
-                        </div>
-                        {subj.createdBy && (
-                          <div className="text-[11px] opacity-70 truncate mt-0.5">
-                            Автор: {subj.createdBy}
-                          </div>
-                        )}
-                      </button>
-
-                      {/* Правая часть: кнопки действий с удобной зоной нажатия */}
-                      <div className="flex items-center shrink-0">
+                      {/* Верх: название предмета + кнопки действий */}
+                      <div className="flex items-center gap-1 pl-3.5 pr-1.5 py-1.5 min-h-[48px]">
                         <button
-                          onClick={() => setEditingSubject({ ...subj })}
-                          title="Редактировать предмет"
-                          aria-label="Редактировать предмет"
-                          className={`w-9 h-9 rounded-lg flex items-center justify-center transition cursor-pointer ${isSelected ? 'hover:bg-bg-main/20' : 'opacity-70 hover:opacity-100 hover:bg-card'
-                            }`}
+                          onClick={selectSubject}
+                          aria-current={isSelected ? 'true' : undefined}
+                          className="text-left flex-1 min-w-0 py-1.5 cursor-pointer"
                         >
-                          <FiEdit2 size={15} />
+                          <span className={`block text-sm truncate ${isSelected ? 'font-bold' : 'font-medium'}`}>
+                            {subj.title}
+                          </span>
                         </button>
 
-                        {subjects.length > 1 && canDelete && (
+                        <div className="flex items-center shrink-0">
                           <button
-                            onClick={() => handleDeleteSubject(subj.id)}
-                            title="Удалить предмет"
-                            aria-label="Удалить предмет"
-                            className={`w-9 h-9 rounded-lg flex items-center justify-center transition cursor-pointer hover:bg-rose-600 hover:text-white ${isSelected ? '' : 'opacity-70 hover:opacity-100'
+                            onClick={() => setEditingSubject({ ...subj })}
+                            title="Редактировать предмет"
+                            aria-label="Редактировать предмет"
+                            className={`w-9 h-9 rounded-lg flex items-center justify-center transition cursor-pointer ${isSelected ? 'hover:bg-bg-main/20' : 'opacity-70 hover:opacity-100 hover:bg-card'
                               }`}
                           >
-                            <FiTrash2 size={15} />
+                            <FiEdit2 size={15} />
                           </button>
-                        )}
+
+                          {subjects.length > 1 && canDelete && (
+                            <button
+                              onClick={() => handleDeleteSubject(subj.id)}
+                              title="Удалить предмет"
+                              aria-label="Удалить предмет"
+                              className={`w-9 h-9 rounded-lg flex items-center justify-center transition cursor-pointer hover:bg-rose-600 hover:text-white ${isSelected ? '' : 'opacity-70 hover:opacity-100'
+                                }`}
+                            >
+                              <FiTrash2 size={15} />
+                            </button>
+                          )}
+                        </div>
                       </div>
+
+                      {/* Низ: кто создал (отделён линией) */}
+                      {subj.createdBy && (
+                        <div
+                          onClick={selectSubject}
+                          className={`mx-3.5 mb-2.5 pt-2 border-t flex items-center gap-1.5 text-[11px] cursor-pointer ${isSelected ? 'border-bg-main/25 opacity-80' : 'border-card opacity-65'
+                            }`}
+                        >
+                          <FiUser size={11} className="shrink-0" />
+                          <span className="truncate">Автор: {subj.createdBy}</span>
+                        </div>
+                      )}
                     </div>
                   );
                 })}
