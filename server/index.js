@@ -1140,6 +1140,109 @@ app.post('/api/student/games/:id/leave', requireStudent, (req, res) => {
     res.json({ success: true });
 });
 
+
+// Импорт предметов, блоков и тестов из JSON
+app.post('/api/admin/import-json', requireAdmin, async (req, res) => {
+    try {
+        const { subjects } = req.body;
+
+        if (!Array.isArray(subjects) || subjects.length === 0) {
+            return res.status(400).json({
+                error: 'Неверный формат JSON: ожидается объект с непустым массивом "subjects".',
+            });
+        }
+
+        const authorEmail = req.admin.email;
+        let createdSubjects = 0;
+        let createdBlocks = 0;
+        let createdTestSets = 0;
+
+        for (const subj of subjects) {
+            if (!subj.title?.trim()) continue;
+
+            // Проверяем, есть ли уже такой предмет (без учёта регистра)
+            let targetSubject = await prisma.subject.findFirst({
+                where: { title: { equals: subj.title.trim(), mode: 'insensitive' } },
+            });
+
+            if (!targetSubject) {
+                targetSubject = await prisma.subject.create({
+                    data: {
+                        title: subj.title.trim(),
+                        description: subj.description?.trim() || '',
+                        createdBy: authorEmail,
+                    },
+                });
+                createdSubjects++;
+            }
+
+            // Добавляем блоки с вопросами
+            if (Array.isArray(subj.blocks)) {
+                for (const b of subj.blocks) {
+                    if (!b.title?.trim()) continue;
+                    await prisma.block.create({
+                        data: {
+                            title: b.title.trim(),
+                            subjectId: targetSubject.id,
+                            createdBy: authorEmail,
+                            questions: {
+                                create: (b.questions || [])
+                                    .filter((q) => q.text?.trim() && q.answer?.trim())
+                                    .map((q) => ({
+                                        text: q.text.trim(),
+                                        answer: q.answer.trim(),
+                                    })),
+                            },
+                        },
+                    });
+                    createdBlocks++;
+                }
+            }
+
+            // Добавляем наборы тестов с вариантами ответов
+            if (Array.isArray(subj.testSets)) {
+                for (const ts of subj.testSets) {
+                    if (!ts.title?.trim()) continue;
+                    await prisma.testSet.create({
+                        data: {
+                            title: ts.title.trim(),
+                            subjectId: targetSubject.id,
+                            createdBy: authorEmail,
+                            questions: {
+                                create: (ts.questions || [])
+                                    .filter((tq) => tq.text?.trim() && Array.isArray(tq.options) && tq.options.length > 0)
+                                    .map((tq) => {
+                                        const correctCount = tq.options.filter((o) => o.isCorrect).length;
+                                        return {
+                                            text: tq.text.trim(),
+                                            isMultiple: correctCount > 1,
+                                            explanation: tq.explanation?.trim() || '',
+                                            options: {
+                                                create: tq.options.map((opt) => ({
+                                                    text: String(opt.text || '').trim(),
+                                                    isCorrect: Boolean(opt.isCorrect),
+                                                })),
+                                            },
+                                        };
+                                    }),
+                            },
+                        },
+                    });
+                    createdTestSets++;
+                }
+            }
+        }
+
+        res.json({
+            success: true,
+            summary: { createdSubjects, createdBlocks, createdTestSets },
+        });
+    } catch (err) {
+        console.error('Ошибка импорта JSON:', err);
+        res.status(500).json({ error: 'Ошибка сервера при импорте данных.' });
+    }
+});
+
 app.listen(PORT, () => {
-    console.log('🚀 Сервер запущен на порту ${PORT}');
+    console.log(`🚀 Сервер запущен на порту ${PORT}`);
 });

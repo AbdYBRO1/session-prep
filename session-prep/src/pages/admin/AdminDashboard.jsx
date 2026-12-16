@@ -88,12 +88,55 @@ export default function AdminDashboard({ subjects, onRefresh }) {
   const [editingMsgText, setEditingMsgText] = useState('');
 
 
+  const [isImportOpen, setIsImportOpen] = useState(false);
+  const [importJsonText, setImportJsonText] = useState('');
+  const [importStatus, setImportStatus] = useState('');
+  const [isImporting, setIsImporting] = useState(false);
 
 
 
   const authHeaders = {
     'Content-Type': 'application/json',
     Authorization: `Bearer ${adminToken}`,
+  };
+
+
+  const handleImportJson = async (e) => {
+    e.preventDefault();
+    setImportStatus('');
+
+    let parsed;
+    try {
+      parsed = JSON.parse(importJsonText);
+    } catch {
+      setImportStatus('❌ Ошибка синтаксиса JSON. Проверьте, что скопировали весь код без лишнего текста.');
+      return;
+    }
+
+    setIsImporting(true);
+    try {
+      const res = await fetch(`${API_ADMIN}/import-json`, {
+        method: 'POST',
+        headers: authHeaders,
+        body: JSON.stringify(parsed),
+      });
+      const data = await res.json();
+
+      if (res.ok && data.success) {
+        const { createdSubjects, createdBlocks, createdTestSets } = data.summary;
+        setImportStatus(
+          `✅ Импорт завершён! Добавлено: предметов — ${createdSubjects}, блоков — ${createdBlocks}, тестов — ${createdTestSets}.`
+        );
+        setImportJsonText('');
+        await onRefresh();
+      } else {
+        setImportStatus(`❌ ${data.error || 'Не удалось выполнить импорт'}`);
+      }
+    } catch {
+      setImportStatus('❌ Ошибка соединения с сервером.');
+    } finally {
+      setIsImporting(false);
+    }
   };
 
   const handleEditResponse = async (res, onSuccess, onConflictRefresh) => {
@@ -113,7 +156,7 @@ export default function AdminDashboard({ subjects, onRefresh }) {
       await onRefreshList();
       return;
     }
-    const data = await res.json();
+    const data = await res.json().catch(() => ({}));
     alert(data.error || 'Не удалось удалить запись');
     if (res.status === 404) {
       await onRefreshList();
@@ -448,7 +491,7 @@ export default function AdminDashboard({ subjects, onRefresh }) {
       method: 'DELETE',
       headers: authHeaders,
     });
-    await onRefresh();
+    await handleDeleteResponse(res, onRefresh);
     if (activeSubjectId === id) setActiveSubjectId(null);
   };
 
@@ -490,7 +533,7 @@ export default function AdminDashboard({ subjects, onRefresh }) {
       method: 'DELETE',
       headers: authHeaders,
     });
-    await onRefresh();
+    await handleDeleteResponse(res, onRefresh);
   };
 
   const updateQuestionForm = (blockId, field, value) => {
@@ -543,7 +586,7 @@ export default function AdminDashboard({ subjects, onRefresh }) {
       method: 'DELETE',
       headers: authHeaders,
     });
-    await onRefresh();
+    await handleDeleteResponse(res, onRefresh);
   };
 
   // ========================================================
@@ -591,7 +634,7 @@ export default function AdminDashboard({ subjects, onRefresh }) {
       method: 'DELETE',
       headers: authHeaders,
     });
-    await onRefresh();
+    await handleDeleteResponse(res, onRefresh);
     if (selectedTestSetId === id) setSelectedTestSetId(null);
   };
 
@@ -2047,6 +2090,64 @@ export default function AdminDashboard({ subjects, onRefresh }) {
               <FiUserPlus size={17} /> Создать администратора
             </button>
           </form>
+
+          {/* Кнопка открытия/закрытия окна импорта */}
+          <div className="flex justify-end mb-4">
+            <button
+              type="button"
+              onClick={() => {
+                setIsImportOpen((prev) => !prev);
+                setImportStatus('');
+              }}
+              className="px-4 py-2 rounded-xl bg-card border border-primary/40 text-primary hover:bg-primary hover:text-bg-main text-xs font-bold transition cursor-pointer"
+            >
+              {isImportOpen ? '✕ Закрыть импорт JSON' : '📥 Импорт из JSON'}
+            </button>
+          </div>
+
+          {/* Раскрывающийся блок вставки JSON */}
+          {isImportOpen && (
+            <form
+              onSubmit={handleImportJson}
+              className="bg-surface rounded-2xl p-5 border-2 border-primary/40 mb-6 space-y-3"
+            >
+              <div className="flex items-center justify-between">
+                <h3 className="text-base font-bold">📥 Быстрый импорт предметов и тестов (JSON)</h3>
+                <span className="text-[11px] opacity-65">Автор запишется автоматически ({adminInfo?.email})</span>
+              </div>
+
+              <textarea
+                rows={8}
+                required
+                value={importJsonText}
+                onChange={(e) => setImportJsonText(e.target.value)}
+                placeholder='Вставьте сюда сгенерированный JSON: { "subjects": [ ... ] }'
+                className="w-full p-3.5 rounded-xl bg-bg-main border border-card focus:border-primary outline-none font-mono text-xs"
+              />
+
+              {importStatus && <p className="text-xs font-semibold">{importStatus}</p>}
+
+              <div className="flex items-center gap-3">
+                <button
+                  type="submit"
+                  disabled={isImporting}
+                  className="px-5 py-2.5 rounded-xl bg-primary text-bg-main text-xs font-bold hover:bg-secondary transition disabled:opacity-50 cursor-pointer"
+                >
+                  {isImporting ? 'Загрузка в базу...' : 'Загрузить в базу'}
+                </button>
+
+                {importJsonText && (
+                  <button
+                    type="button"
+                    onClick={() => setImportJsonText('')}
+                    className="text-xs opacity-70 hover:opacity-100 cursor-pointer"
+                  >
+                    Очистить
+                  </button>
+                )}
+              </div>
+            </form>
+          )}
 
           {/* Список действующих администраторов */}
           <div className="bg-surface/80 backdrop-blur-sm rounded-3xl p-4 sm:p-6 border border-card">
