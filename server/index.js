@@ -118,13 +118,13 @@ app.post('/api/student/login', async (req, res) => {
         }
 
         // Обновляем Streak при входе
-        const updatedStreak = await calculateNewStreak(student);
-        const updatedStudent = await prisma.student.update({
-            where: { id: student.id },
-            data: { streakDays: updatedStreak, lastActiveAt: new Date() },
-        });
+        const updatedStudent = await calculateNewStreak(student);
+        // const updatedStudent = await prisma.student.update({
+        //     where: { id: student.id },
+        //     data: { streakDays: updatedStreak, lastActiveAt: new Date() },
+        // });
 
-        const token = jwt.sign({ id: student.id, role: 'STUDENT' }, JWT_SECRET, {
+        const token = jwt.sign({ id: updatedStudent.id, role: 'STUDENT' }, JWT_SECRET, {
             expiresIn: '7d',
         });
 
@@ -280,7 +280,7 @@ app.get('/api/subjects', async (req, res) => {
 // 4. ЗАЩИЩЁННЫЕ МАРШРУТЫ СТУДЕНТА
 // ==========================================
 app.get('/api/student/me', requireStudent, async (req, res) => {
-    const student = await prisma.student.findUnique({
+    let student = await prisma.student.findUnique({
         where: { id: req.student.id },
         include: {
             testResults: {
@@ -294,15 +294,15 @@ app.get('/api/student/me', requireStudent, async (req, res) => {
     if (!student) return res.status(404).json({ error: 'Студент не найден' });
 
 
-    student = await calculateNewStreak(student);
+    const updated = await calculateNewStreak(student);
 
     res.json({
-        id: student.id,
-        name: student.name,
-        email: student.email,
-        xp: student.xp,
-        level: student.level,
-        streakDays: student.streakDays,
+        id: updated.id,
+        name: updated.name,
+        email: updated.email,
+        xp: updated.xp,
+        level: updated.level,
+        streakDays: updated.streakDays,
         testResults: student.testResults,
     });
 });
@@ -310,18 +310,17 @@ app.get('/api/student/me', requireStudent, async (req, res) => {
 app.post('/api/student/xp', requireStudent, async (req, res) => {
     const { amount } = req.body;
     const student = await prisma.student.findUnique({ where: { id: req.student.id } });
+    if (!student) return res.status(404).json({ error: 'Студент не найден' });
 
-    const newXp = student.xp + Number(amount);
+    const syncedStudent = await calculateNewStreak(student);
+    const newXp = syncedStudent.xp + Number(amount);
     const newLevel = Math.floor(newXp / 100) + 1;
-    const updatedStreak = calculateNewStreak(student.lastActiveAt, student.streakDays);
 
     const updated = await prisma.student.update({
-        where: { id: student.id },
+        where: { id: syncedStudent.id },
         data: {
             xp: newXp,
             level: newLevel,
-            streakDays: updatedStreak,
-            lastActiveAt: new Date(),
         },
     });
 
