@@ -5,7 +5,7 @@ import { FiArrowLeft, FiArrowRight, FiLock, FiEye, FiEyeOff, FiAlertCircle, FiBo
 import { FaFire, FaMedal } from 'react-icons/fa';
 import { GiRose } from 'react-icons/gi';
 import { MdEmail, MdAdminPanelSettings } from "react-icons/md";
-import {FiShield, FiUserPlus, FiMail, FiKey, FiInfo} from "react-icons/fi";
+import { FiShield, FiUserPlus, FiMail, FiKey, FiInfo } from "react-icons/fi";
 
 import { API_BASE_URL } from '../../config';
 const API_ADMIN = `${API_BASE_URL}/api/admin`;
@@ -93,6 +93,30 @@ export default function AdminDashboard({ subjects, onRefresh }) {
   const authHeaders = {
     'Content-Type': 'application/json',
     Authorization: `Bearer ${adminToken}`,
+  };
+
+  const handleEditResponse = async (res, onSuccess, onConflictRefresh) => {
+    if (res.ok) {
+      await onSuccess();
+      return;
+    }
+    const data = await res.json();
+    alert(data.error || 'Ошибка сохранения');
+    if (res.status === 409 && onConflictRefresh) {
+      await onConflictRefresh();
+    }
+  };
+
+  const handleDeleteResponse = async (res, onRefreshList) => {
+    if (res.ok) {
+      await onRefreshList();
+      return;
+    }
+    const data = await res.json();
+    alert(data.error || 'Не удалось удалить запись');
+    if (res.status === 404) {
+      await onRefreshList();
+    }
   };
 
   // Загрузка списка студентов
@@ -334,16 +358,21 @@ export default function AdminDashboard({ subjects, onRefresh }) {
         level: editingStudent.level,
         streakDays: editingStudent.streakDays,
         newPassword: editingStudent.newPassword || undefined,
+        updatedAt: editingStudent.updatedAt,
       }),
     });
 
-    if (res.ok) {
-      setEditingStudent(null);
-      await loadStudents();
-    } else {
-      const err = await res.json();
-      alert(err.error || 'Ошибка сохранения');
-    }
+    await handleEditResponse(
+      res,
+      async () => {
+        setEditingStudent(null);
+        await loadStudents();
+      },
+      async () => {
+        setEditingStudent(null);
+        await loadStudents();
+      }
+    );
   };
 
   const handleDeleteStudent = async (student) => {
@@ -394,12 +423,20 @@ export default function AdminDashboard({ subjects, onRefresh }) {
       body: JSON.stringify({
         title: editingSubject.title,
         description: editingSubject.description,
+        updatedAt: editingSubject.updatedAt,
       }),
     });
-    if (res.ok) {
-      setEditingSubject(null);
-      await onRefresh();
-    }
+    await handleEditResponse(
+      res,
+      async () => {
+        setEditingSubject(null);
+        await onRefresh();
+      },
+      async () => {
+        setEditingSubject(null);
+        await onRefresh();
+      }
+    );
   };
 
   const handleDeleteSubject = async (id) => {
@@ -430,12 +467,19 @@ export default function AdminDashboard({ subjects, onRefresh }) {
     const res = await fetch(`${API_ADMIN}/blocks/${editingBlock.id}`, {
       method: 'PUT',
       headers: authHeaders,
-      body: JSON.stringify({ title: editingBlock.title }),
+      body: JSON.stringify({ title: editingBlock.title, updatedAt: editingBlock.updatedAt, }),
     });
-    if (res.ok) {
-      setEditingBlock(null);
-      await onRefresh();
-    }
+    await handleEditResponse(
+      res,
+      async () => {
+        setEditingBlock(null);
+        await onRefresh();
+      },
+      async () => {
+        setEditingBlock(null);
+        await onRefresh();
+      }
+    );
   };
 
   const handleDeleteBlock = async (blockId) => {
@@ -475,12 +519,20 @@ export default function AdminDashboard({ subjects, onRefresh }) {
       body: JSON.stringify({
         text: editingBlockQuestion.text,
         answer: editingBlockQuestion.answer,
+        updatedAt: editingBlockQuestion.updatedAt,
       }),
     });
-    if (res.ok) {
-      setEditingBlockQuestion(null);
-      await onRefresh();
-    }
+    await handleEditResponse(
+      res,
+      async () => {
+        setEditingBlockQuestion(null);
+        await onRefresh();
+      },
+      async () => {
+        setEditingBlockQuestion(null);
+        await onRefresh();
+      }
+    );
   };
 
   const handleDeleteQuestion = async (questionId) => {
@@ -516,12 +568,19 @@ export default function AdminDashboard({ subjects, onRefresh }) {
     const res = await fetch(`${API_ADMIN}/test-sets/${editingTestSet.id}`, {
       method: 'PUT',
       headers: authHeaders,
-      body: JSON.stringify({ title: editingTestSet.title }),
+      body: JSON.stringify({ title: editingTestSet.title, updatedAt: editingTestSet.updatedAt, }),
     });
-    if (res.ok) {
-      setEditingTestSet(null);
-      await onRefresh();
-    }
+    await handleEditResponse(
+      res,
+      async () => {
+        setEditingTestSet(null);
+        await onRefresh();
+      },
+      async () => {
+        setEditingTestSet(null);
+        await onRefresh();
+      }
+    );
   };
 
   const handleDeleteTestSet = async (id) => {
@@ -584,13 +643,21 @@ export default function AdminDashboard({ subjects, onRefresh }) {
         isMultiple: correctCount > 1,
         explanation: editingTestQuestion.explanation,
         options: editingTestQuestion.options,
+        updatedAt: editingTestQuestion.updatedAt,
       }),
     });
 
-    if (res.ok) {
-      setEditingTestQuestion(null);
-      await onRefresh();
-    }
+    await handleEditResponse(
+      res,
+      async () => {
+        setEditingTestQuestion(null);
+        await onRefresh();
+      },
+      async () => {
+        setEditingTestQuestion(null);
+        await onRefresh();
+      }
+    );
   };
 
   const handleDeleteTest = async (testId) => {
@@ -1018,6 +1085,8 @@ export default function AdminDashboard({ subjects, onRefresh }) {
               <div className="space-y-2 mb-5">
                 {subjects.map((subj) => {
                   const isSelected = activeSubject?.id === subj.id;
+                  const canDelete =
+                    adminInfo?.isSuper || !subj.createdBy || subj.createdBy === adminInfo?.email;
                   return (
                     <div
                       key={subj.id}
@@ -1035,6 +1104,7 @@ export default function AdminDashboard({ subjects, onRefresh }) {
                       >
                         {subj.title}
                       </button>
+
                       <div className="flex items-center gap-1.5 ml-2">
                         <button
                           onClick={() => setEditingSubject({ ...subj })}
@@ -1043,7 +1113,7 @@ export default function AdminDashboard({ subjects, onRefresh }) {
                         >
                           <FiEdit2 size={14} />
                         </button>
-                        {subjects.length > 1 && (
+                        {subjects.length > 1 && canDelete && (
                           <button
                             onClick={() => handleDeleteSubject(subj.id)}
                             title="Удалить предмет"
@@ -1051,6 +1121,12 @@ export default function AdminDashboard({ subjects, onRefresh }) {
                           >
                             <FiX size={14} />
                           </button>
+                        )}
+
+                        {subj.createdBy && (
+                          <span className="text-[11px] px-2 py-0.5 rounded-md bg-card text-text-main/75">
+                            Автор: {subj.createdBy}
+                          </span>
                         )}
                       </div>
                     </div>
@@ -1946,8 +2022,8 @@ export default function AdminDashboard({ subjects, onRefresh }) {
                   <div
                     key={adm.id}
                     className={`p-4 rounded-2xl border flex items-center justify-between gap-4 transition ${isMe
-                        ? 'bg-primary/10 border-primary/50'
-                        : 'bg-bg-main/70 border-card hover:border-primary/40'
+                      ? 'bg-primary/10 border-primary/50'
+                      : 'bg-bg-main/70 border-card hover:border-primary/40'
                       }`}
                   >
                     <div className="flex items-center gap-3 min-w-0">
@@ -1967,7 +2043,7 @@ export default function AdminDashboard({ subjects, onRefresh }) {
                       </div>
                     </div>
 
-                    {!isMe && (
+                    {!isMe && adminInfo?.isSuper && (
                       <button
                         onClick={() => handleDeleteAdmin(adm)}
                         className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-rose-950/60 border border-rose-500/40 text-rose-300 hover:bg-rose-600 hover:text-white text-xs font-bold transition cursor-pointer shrink-0"

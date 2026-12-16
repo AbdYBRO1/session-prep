@@ -13,6 +13,7 @@ model Admin {
   email        String   @unique
   name         String
   passwordHash String
+  isSuper      Boolean @default(false)
   createdAt    DateTime @default(now())
 }
 
@@ -28,6 +29,7 @@ model Student {
   lastActiveAt DateTime     @default(now())
   testResults  TestResult[]
   messages     Message[]
+  updatedAt DateTime @updatedAt
 }
 
 model Message {
@@ -49,6 +51,8 @@ model Subject {
   blocks      Block[]
   testSets    TestSet[]
   testResults TestResult[]
+  createdBy   String?
+  updatedAt    DateTime     @updatedAt
 }
 
 model TestSet {
@@ -57,6 +61,8 @@ model TestSet {
   subjectId Int
   subject   Subject        @relation(fields: [subjectId], references: [id], onDelete: Cascade)
   questions TestQuestion[]
+  createdBy   String?
+  updatedAt    DateTime     @updatedAt
 }
 
 // 4. Тематические блоки (Блок 1, Блок 2...)
@@ -66,6 +72,8 @@ model Block {
   subjectId Int
   subject   Subject         @relation(fields: [subjectId], references: [id], onDelete: Cascade)
   questions BlockQuestion[]
+  createdBy   String?
+  updatedAt    DateTime     @updatedAt
 }
 
 // 5. Вопросы внутри блоков (используются в Подготовке, Практике и Карточках)
@@ -75,6 +83,7 @@ model BlockQuestion {
   answer  String
   blockId Int
   block   Block  @relation(fields: [blockId], references: [id], onDelete: Cascade)
+  updatedAt DateTime @updatedAt
 }
 
 // 6. Тестовые вопросы (4 варианта ответа + объяснение)
@@ -86,6 +95,7 @@ model TestQuestion {
   testSetId   Int
   testSet     TestSet      @relation(fields: [testSetId], references: [id], onDelete: Cascade)
   options     TestOption[]
+  updatedAt DateTime @updatedAt
 }
 
 // 7. Варианты ответов для тестов

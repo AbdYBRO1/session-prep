@@ -32,6 +32,16 @@ function calculateNewStreak(lastActiveAt, currentStreak) {
     return 1;                                        // Пропустил больше 1 дня — сброс до 1
 }
 
+function hasVersionConflict(record, clientUpdatedAt) {
+    if (!record || !clientUpdatedAt) return false;
+    return new Date(record.updatedAt).getTime() !== new Date(clientUpdatedAt).getTime();
+}
+
+function canDeleteRecord(record, adminUser) {
+    if (!record.createdBy) return true; // старые записи без автора
+    return adminUser.isSuper || record.createdBy === adminUser.email;
+}
+
 
 // ==========================================
 // 1. АВТОРИЗАЦИЯ И РЕГИСТРАЦИЯ СТУДЕНТОВ
@@ -133,7 +143,7 @@ app.post('/api/admin/login', async (req, res) => {
         }
 
         const token = jwt.sign(
-            { id: admin.id, email: admin.email, role: 'ADMIN' },
+            { id: admin.id, email: admin.email, role: 'ADMIN', isSuper: admin.isSuper },
             JWT_SECRET,
             { expiresIn: '7d' }
         );
@@ -141,7 +151,7 @@ app.post('/api/admin/login', async (req, res) => {
         res.json({
             success: true,
             token,
-            admin: { id: admin.id, email: admin.email },
+            admin: { id: admin.id, email: admin.email, isSuper: admin.isSuper },
         });
 
     } catch (err) {
@@ -192,9 +202,12 @@ app.post('/api/admin/admins', requireAdmin, async (req, res) => {
     }
 });
 
-// Удалить администратора (кроме самого себя)
+// Удаление администратора (разрешено только главному админу isSuper)
 app.delete('/api/admin/admins/:id', requireAdmin, async (req, res) => {
     try {
+        if (!req.admin.isSuper) {
+            return res.status(403).json({ error: 'Удалять администраторов может только главный админ' });
+        }
         const targetId = Number(req.params.id);
         if (targetId === req.admin.id) {
             return res.status(400).json({ error: 'Нельзя удалить собственный аккаунт' });
@@ -208,6 +221,9 @@ app.delete('/api/admin/admins/:id', requireAdmin, async (req, res) => {
         await prisma.admin.delete({ where: { id: targetId } });
         res.json({ success: true });
     } catch {
+        if (err.code === 'P2025') {
+            return res.status(404).json({ error: 'Администратор уже удалён' });
+        }
         res.status(500).json({ error: 'Ошибка при удалении администратора' });
     }
 });
@@ -328,8 +344,16 @@ app.get('/api/admin/students', requireAdmin, async (req, res) => {
 app.put('/api/admin/students/:id', requireAdmin, async (req, res) => {
     try {
         const studentId = Number(req.params.id);
-        const { name, email, xp, level, streakDays, newPassword } = req.body;
+        const { name, email, xp, level, streakDays, newPassword, updatedAt } = req.body;
 
+        const current = await prisma.student.findUnique({ where: { id: studentId } });
+        if (!current) return res.status(404).json({ error: 'Студент не найден' });
+
+        if (hasVersionConflict(current, updatedAt)) {
+            return res.status(409).json({
+                error: 'Конфликт: другой администратор только что изменил данные этого студента. Список обновлён.',
+            });
+        }
         const updateData = {};
         if (name !== undefined && name.trim()) updateData.name = name.trim();
         if (email !== undefined && email.trim()) updateData.email = email.trim();
@@ -374,20 +398,44 @@ app.delete('/api/admin/students/:id', requireAdmin, async (req, res) => {
 
 app.post('/api/admin/subjects', requireAdmin, async (req, res) => {
     const { title, description } = req.body;
-    const subject = await prisma.subject.create({
-        data: { title, description },
+    const cleanTitle = title?.trim();
+    if (!cleanTitle) return res.status(400).json({ error: 'Введите название предмета' });
+    // Защита от создания двух одинаковых предметов разными админами
+    const exists = await prisma.subject.findFirst({
+        where: { title: { equals: cleanTitle, mode: 'insensitive' } },
+    });
+    if (exists) {
+        return res.status(409).json({
+            error: `Предмет «${exists.title}» уже создан (${exists.createdBy || 'администратором'})`,
+        });
+    }
+
+    const created = await prisma.subject.create({
+        data: {
+            title: cleanTitle,
+            description: description?.trim() || '',
+            createdBy: req.admin.email,
+        },
         include: {
             blocks: { include: { questions: true } },
             testSets: { include: { questions: { include: { options: true } } } },
         },
     });
-    res.json(subject);
+    res.json(created);
 });
 
 // Редактирование предмета
 app.put('/api/admin/subjects/:id', requireAdmin, async (req, res) => {
     try {
-        const { title, description } = req.body;
+        const { title, description, updatedAt } = req.body;
+
+        const current = await prisma.subject.findUnique({ where: { id } });
+        if (hasVersionConflict(current, updatedAt)) {
+            return res.status(409).json({
+                error: 'Конфликт: другой администратор уже обновил этот предмет.',
+            });
+        }
+
         const updated = await prisma.subject.update({
             where: { id: Number(req.params.id) },
             data: { title: title.trim(), description: description.trim() },
@@ -397,16 +445,32 @@ app.put('/api/admin/subjects/:id', requireAdmin, async (req, res) => {
         res.status(500).json({ error: 'Ошибка обновления предмета' });
     }
 });
-
+// Удаление предмета
 app.delete('/api/admin/subjects/:id', requireAdmin, async (req, res) => {
-    await prisma.subject.delete({ where: { id: Number(req.params.id) } });
-    res.json({ success: true });
+    try {
+        const id = Number(req.params.id);
+        const subject = await prisma.subject.findUnique({ where: { id } });
+
+        if (!subject) {
+            return res.status(404).json({ error: 'Этот предмет уже был удалён другим администратором.' });
+        }
+        if (!canDeleteRecord(subject, req.admin)) {
+            return res.status(403).json({
+                error: `Удалить предмет может только его автор (${subject.createdBy}) или главный админ.`,
+            });
+        }
+
+        await prisma.subject.delete({ where: { id } });
+        res.json({ success: true });
+    } catch {
+        res.status(500).json({ error: 'Ошибка при удалении предмета' });
+    }
 });
 
 app.post('/api/admin/blocks', requireAdmin, async (req, res) => {
     const { subjectId, title } = req.body;
     const block = await prisma.block.create({
-        data: { subjectId: Number(subjectId), title },
+        data: { subjectId: Number(subjectId), title: title.trim(), createdBy: req.admin.email },
         include: { questions: true },
     });
     res.json(block);
@@ -415,7 +479,15 @@ app.post('/api/admin/blocks', requireAdmin, async (req, res) => {
 // Редактирование блока
 app.put('/api/admin/blocks/:id', requireAdmin, async (req, res) => {
     try {
-        const { title } = req.body;
+        const { title, updatedAt } = req.body;
+
+        const current = await prisma.block.findUnique({ where: { id } });
+        if (hasVersionConflict(current, updatedAt)) {
+            return res.status(409).json({
+                error: 'Конфликт: другой администратор уже изменил этот блок.',
+            });
+        }
+
         const updated = await prisma.block.update({
             where: { id: Number(req.params.id) },
             data: { title: title.trim() },
@@ -442,7 +514,15 @@ app.post('/api/admin/block-questions', requireAdmin, async (req, res) => {
 // Редактирование вопроса в блоке
 app.put('/api/admin/block-questions/:id', requireAdmin, async (req, res) => {
     try {
-        const { text, answer } = req.body;
+        const { text, answer, updatedAt } = req.body;
+
+        const current = await prisma.blockQuestion.findUnique({ where: { id } });
+        if (hasVersionConflict(current, updatedAt)) {
+            return res.status(409).json({
+                error: 'Конфликт: этот вопрос только что отредактировал другой админ.',
+            });
+        }
+
         const updated = await prisma.blockQuestion.update({
             where: { id: Number(req.params.id) },
             data: { text: text.trim(), answer: answer.trim() },
@@ -471,7 +551,16 @@ app.post('/api/admin/test-sets', requireAdmin, async (req, res) => {
 // Редактирование названия набора тестов (Тест 1, Тест 2...)
 app.put('/api/admin/test-sets/:id', requireAdmin, async (req, res) => {
     try {
-        const { title } = req.body;
+        const { title, updatedAt } = req.body;
+
+        const current = await prisma.testSet.findUnique({ where: { id } });
+        if (hasVersionConflict(current, updatedAt)) {
+            return res.status(409).json({
+                error: 'Конфликт: название теста уже было изменено другим админом.',
+            });
+        }
+
+
         const updated = await prisma.testSet.update({
             where: { id: Number(req.params.id) },
             data: { title: title.trim() },
@@ -482,9 +571,26 @@ app.put('/api/admin/test-sets/:id', requireAdmin, async (req, res) => {
     }
 });
 
+// Удаление набора тестов (аналогично для blocks, block-questions и tests)
 app.delete('/api/admin/test-sets/:id', requireAdmin, async (req, res) => {
-    await prisma.testSet.delete({ where: { id: Number(req.params.id) } });
-    res.json({ success: true });
+    try {
+        const id = Number(req.params.id);
+        const testSet = await prisma.testSet.findUnique({ where: { id } });
+
+        if (!testSet) {
+            return res.status(404).json({ error: 'Этот тест уже был удалён другим администратором.' });
+        }
+        if (!canDeleteRecord(testSet, req.admin)) {
+            return res.status(403).json({
+                error: `Удалить тест может только его автор (${testSet.createdBy}) или главный админ.`,
+            });
+        }
+
+        await prisma.testSet.delete({ where: { id } });
+        res.json({ success: true });
+    } catch {
+        res.status(500).json({ error: 'Ошибка при удалении теста' });
+    }
 });
 
 // Добавление вопроса внутрь выбранного теста (testSetId)
@@ -512,7 +618,14 @@ app.post('/api/admin/tests', requireAdmin, async (req, res) => {
 app.put('/api/admin/tests/:id', requireAdmin, async (req, res) => {
     try {
         const testId = Number(req.params.id);
-        const { text, isMultiple, explanation, options } = req.body;
+        const { text, isMultiple, explanation, options, updatedAt } = req.body;
+
+        const current = await prisma.testQuestion.findUnique({ where: { id: testId } });
+        if (hasVersionConflict(current, updatedAt)) {
+            return res.status(409).json({
+                error: 'Конфликт: этот тестовый вопрос только что обновил другой админ.',
+            });
+        }
 
         const [, updated] = await prisma.$transaction([
             prisma.testOption.deleteMany({ where: { testQuestionId: testId } }),
