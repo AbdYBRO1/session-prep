@@ -113,16 +113,102 @@ app.post('/api/student/login', async (req, res) => {
 // 2. АВТОРИЗАЦИЯ АДМИНА
 // ==========================================
 app.post('/api/admin/login', async (req, res) => {
-    const { password } = req.body;
-    const admin = await prisma.admin.findFirst();
+    try {
 
-    if (admin && (await bcrypt.compare(password, admin.passwordHash))) {
-        const token = jwt.sign({ id: admin.id, role: 'ADMIN' }, JWT_SECRET, {
-            expiresIn: '7d',
+        const { email, password } = req.body;
+        if (!email || !password) {
+            return res.status(400).json({ success: false, message: 'Введите email и пароль' });
+        }
+
+        const admin = await prisma.admin.findUnique({
+            where: { email: email.trim() },
         });
-        res.json({ success: true, token, adminName: admin.name });
-    } else {
-        res.status(401).json({ success: false, message: 'Неверный пароль администратора' });
+        if (!admin) {
+            return res.status(401).json({ success: false, message: 'Неверный email или пароль' });
+        }
+
+        const isMatch = await bcrypt.compare(password, admin.passwordHash);
+        if (!isMatch) {
+            return res.status(401).json({ success: false, message: 'Неверный email или пароль' });
+        }
+
+        const token = jwt.sign(
+            { id: admin.id, email: admin.email, role: 'ADMIN' },
+            JWT_SECRET,
+            { expiresIn: '7d' }
+        );
+
+        res.json({
+            success: true,
+            token,
+            admin: { id: admin.id, email: admin.email },
+        });
+
+    } catch (err) {
+        console.error('Ошибка входа администратора:', err);
+        res.status(500).json({ success: false, message: 'Ошибка входа администратора' });
+    }
+
+});
+
+// Получить список всех администраторов
+app.get('/api/admin/admins', requireAdmin, async (req, res) => {
+    try {
+        const admins = await prisma.admin.findMany({
+            select: { id: true, email: true },
+            orderBy: { id: 'asc' },
+        });
+        res.json(admins);
+    } catch {
+        res.status(500).json({ error: 'Ошибка загрузки списка администраторов' });
+    }
+});
+
+// Создать нового администратора
+app.post('/api/admin/admins', requireAdmin, async (req, res) => {
+    try {
+        const { email, password } = req.body;
+        if (!email?.trim() || !password || password.trim().length < 4) {
+            return res
+                .status(400)
+                .json({ error: 'Укажите корректный email и пароль (минимум 4 символа)' });
+        }
+
+        const passwordHash = await bcrypt.hash(password.trim(), 10);
+        const created = await prisma.admin.create({
+            data: {
+                email: email.trim(),
+                passwordHash,
+            },
+            select: { id: true, email: true },
+        });
+
+        res.json(created);
+    } catch (err) {
+        if (err.code === 'P2002') {
+            return res.status(400).json({ error: 'Администратор с таким email уже существует' });
+        }
+        res.status(500).json({ error: 'Не удалось создать администратора' });
+    }
+});
+
+// Удалить администратора (кроме самого себя)
+app.delete('/api/admin/admins/:id', requireAdmin, async (req, res) => {
+    try {
+        const targetId = Number(req.params.id);
+        if (targetId === req.admin.id) {
+            return res.status(400).json({ error: 'Нельзя удалить собственный аккаунт' });
+        }
+
+        const total = await prisma.admin.count();
+        if (total <= 1) {
+            return res.status(400).json({ error: 'В системе должен оставаться хотя бы один администратор' });
+        }
+
+        await prisma.admin.delete({ where: { id: targetId } });
+        res.json({ success: true });
+    } catch {
+        res.status(500).json({ error: 'Ошибка при удалении администратора' });
     }
 });
 
