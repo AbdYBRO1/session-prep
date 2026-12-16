@@ -1,0 +1,942 @@
+import express from 'express';
+import cors from 'cors';
+import { PrismaClient } from '@prisma/client';
+import bcrypt from 'bcryptjs';
+import jwt from 'jsonwebtoken';
+import { JWT_SECRET, requireAdmin, requireStudent } from './middleware/auth.js';
+
+
+const PORT = process.env.PORT || 3000;
+
+
+const app = express();
+const prisma = new PrismaClient();
+
+app.use(cors());
+app.use(express.json());
+
+
+// Вспомогательная функция расчёта ударного режима (Streak)
+function calculateNewStreak(lastActiveAt, currentStreak) {
+    const now = new Date();
+    const last = new Date(lastActiveAt);
+
+    // Обнуляем часы/минуты, чтобы сравнивать только календарные дни
+    const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+    const lastDay = new Date(last.getFullYear(), last.getMonth(), last.getDate());
+
+    const diffDays = Math.round((today - lastDay) / (1000 * 60 * 60 * 24));
+
+    if (diffDays === 0) return currentStreak || 1; // Уже заходил сегодня
+    if (diffDays === 1) return currentStreak + 1;    // Заходил вчера — серия продолжается!
+    return 1;                                        // Пропустил больше 1 дня — сброс до 1
+}
+
+
+// ==========================================
+// 1. АВТОРИЗАЦИЯ И РЕГИСТРАЦИЯ СТУДЕНТОВ
+// ==========================================
+app.post('/api/student/register', async (req, res) => {
+    try {
+        const { name, email, password } = req.body;
+        if (!name || !email || !password) {
+            return res.status(400).json({ error: 'Заполните все поля' });
+        }
+
+        const existing = await prisma.student.findUnique({ where: { email } });
+        if (existing) {
+            return res.status(400).json({ error: 'Студент с таким email уже существует' });
+        }
+
+        const passwordHash = await bcrypt.hash(password, 10);
+        const student = await prisma.student.create({
+            data: { name, email, passwordHash, streakDays: 1 },
+        });
+
+        const token = jwt.sign({ id: student.id, role: 'STUDENT' }, JWT_SECRET, {
+            expiresIn: '7d',
+        });
+
+        res.json({
+            token,
+            student: {
+                id: student.id,
+                name: student.name,
+                email: student.email,
+                xp: student.xp,
+                level: student.level,
+                streakDays: student.streakDays,
+            },
+        });
+    } catch {
+        res.status(500).json({ error: 'Ошибка при регистрации' });
+    }
+});
+
+app.post('/api/student/login', async (req, res) => {
+    try {
+        const { email, password } = req.body;
+        const student = await prisma.student.findUnique({ where: { email } });
+
+        if (!student || !(await bcrypt.compare(password, student.passwordHash))) {
+            return res.status(401).json({ error: 'Неверный email или пароль' });
+        }
+
+        // Обновляем Streak при входе
+        const updatedStreak = calculateNewStreak(student.lastActiveAt, student.streakDays);
+        const updatedStudent = await prisma.student.update({
+            where: { id: student.id },
+            data: { streakDays: updatedStreak, lastActiveAt: new Date() },
+        });
+
+        const token = jwt.sign({ id: student.id, role: 'STUDENT' }, JWT_SECRET, {
+            expiresIn: '7d',
+        });
+
+        res.json({
+            token,
+            student: {
+                id: updatedStudent.id,
+                name: updatedStudent.name,
+                email: updatedStudent.email,
+                xp: updatedStudent.xp,
+                level: updatedStudent.level,
+                streakDays: updatedStudent.streakDays,
+            },
+        });
+    } catch {
+        res.status(500).json({ error: 'Ошибка входа' });
+    }
+});
+
+// ==========================================
+// 2. АВТОРИЗАЦИЯ АДМИНА
+// ==========================================
+app.post('/api/admin/login', async (req, res) => {
+    const { password } = req.body;
+    const admin = await prisma.admin.findFirst();
+
+    if (admin && (await bcrypt.compare(password, admin.passwordHash))) {
+        const token = jwt.sign({ id: admin.id, role: 'ADMIN' }, JWT_SECRET, {
+            expiresIn: '7d',
+        });
+        res.json({ success: true, token, adminName: admin.name });
+    } else {
+        res.status(401).json({ success: false, message: 'Неверный пароль администратора' });
+    }
+});
+
+// ==========================================
+// ОБЩИЕ ДАННЫЕ (Предметы со всеми блоками и тестами)
+// ==========================================
+app.get('/api/subjects', async (req, res) => {
+    try {
+        const subjects = await prisma.subject.findMany({
+            include: {
+                blocks: { include: { questions: true } },
+                testSets: {
+                    include: {
+                        questions: { include: { options: true } },
+                    },
+                },
+            },
+        });
+        res.json(subjects);
+    } catch (err) {
+        console.error(err);
+        res.status(500).json({ error: 'Ошибка загрузки предметов' });
+    }
+});
+
+// ==========================================
+// 4. ЗАЩИЩЁННЫЕ МАРШРУТЫ СТУДЕНТА
+// ==========================================
+app.get('/api/student/me', requireStudent, async (req, res) => {
+    const student = await prisma.student.findUnique({
+        where: { id: req.student.id },
+        include: {
+            testResults: {
+                include: { subject: { select: { title: true } } },
+                orderBy: { createdAt: 'desc' },
+                take: 10,
+            },
+        },
+    });
+
+    if (!student) return res.status(404).json({ error: 'Студент не найден' });
+
+    res.json({
+        id: student.id,
+        name: student.name,
+        email: student.email,
+        xp: student.xp,
+        level: student.level,
+        streakDays: student.streakDays,
+        testResults: student.testResults,
+    });
+});
+
+app.post('/api/student/xp', requireStudent, async (req, res) => {
+    const { amount } = req.body;
+    const student = await prisma.student.findUnique({ where: { id: req.student.id } });
+
+    const newXp = student.xp + Number(amount);
+    const newLevel = Math.floor(newXp / 100) + 1;
+    const updatedStreak = calculateNewStreak(student.lastActiveAt, student.streakDays);
+
+    const updated = await prisma.student.update({
+        where: { id: student.id },
+        data: {
+            xp: newXp,
+            level: newLevel,
+            streakDays: updatedStreak,
+            lastActiveAt: new Date(),
+        },
+    });
+
+    res.json({ xp: updated.xp, level: updated.level, streakDays: updated.streakDays });
+});
+
+// Сохранение результата пройденного теста
+app.post('/api/student/test-results', requireStudent, async (req, res) => {
+    const { subjectId, correctCount, wrongCount } = req.body;
+
+    const result = await prisma.testResult.create({
+        data: {
+            studentId: req.student.id,
+            subjectId: Number(subjectId),
+            correctCount: Number(correctCount),
+            wrongCount: Number(wrongCount),
+        },
+        include: { subject: { select: { title: true } } },
+    });
+
+    res.json(result);
+});
+
+// ==========================================
+// 5. ЗАЩИЩЁННЫЕ МАРШРУТЫ АДМИНА (requireAdmin)
+// ==========================================
+// Список всех студентов и их статистика для админки
+app.get('/api/admin/students', requireAdmin, async (req, res) => {
+    const students = await prisma.student.findMany({
+        select: {
+            id: true,
+            name: true,
+            email: true,
+            xp: true,
+            level: true,
+            streakDays: true,
+            lastActiveAt: true,
+            testResults: {
+                include: { subject: { select: { title: true } } },
+                orderBy: { createdAt: 'desc' },
+            },
+        },
+        orderBy: { xp: 'desc' },
+    });
+    res.json(students);
+});
+
+// Редактирование данных студента (имя, email, XP, уровень, streak, сброс пароля)
+app.put('/api/admin/students/:id', requireAdmin, async (req, res) => {
+    try {
+        const studentId = Number(req.params.id);
+        const { name, email, xp, level, streakDays, newPassword } = req.body;
+
+        const updateData = {};
+        if (name !== undefined && name.trim()) updateData.name = name.trim();
+        if (email !== undefined && email.trim()) updateData.email = email.trim();
+        if (xp !== undefined) updateData.xp = Number(xp);
+        if (level !== undefined) updateData.level = Number(level);
+        if (streakDays !== undefined) updateData.streakDays = Number(streakDays);
+
+        if (newPassword && newPassword.trim().length >= 4) {
+            updateData.passwordHash = await bcrypt.hash(newPassword.trim(), 10);
+        }
+
+        const updated = await prisma.student.update({
+            where: { id: studentId },
+            data: updateData,
+        });
+
+        res.json(updated);
+    } catch (err) {
+        console.error('Ошибка обновления студента:', err);
+        res.status(500).json({ error: 'Не удалось обновить данные студента (возможно, email занят)' });
+    }
+});
+
+
+// Удаление студента (вместе с его результатами тестов и сообщениями)
+app.delete('/api/admin/students/:id', requireAdmin, async (req, res) => {
+    try {
+        const studentId = Number(req.params.id);
+        await prisma.$transaction([
+            prisma.testResult.deleteMany({ where: { studentId } }),
+            prisma.message.deleteMany({ where: { studentId } }),
+            prisma.student.delete({ where: { id: studentId } }),
+        ]);
+        res.json({ success: true });
+    } catch (err) {
+        console.error('Ошибка удаления студента:', err);
+        res.status(500).json({ error: 'Не удалось удалить студента' });
+    }
+});
+
+
+
+app.post('/api/admin/subjects', requireAdmin, async (req, res) => {
+    const { title, description } = req.body;
+    const subject = await prisma.subject.create({
+        data: { title, description },
+        include: {
+            blocks: { include: { questions: true } },
+            testSets: { include: { questions: { include: { options: true } } } },
+        },
+    });
+    res.json(subject);
+});
+
+// Редактирование предмета
+app.put('/api/admin/subjects/:id', requireAdmin, async (req, res) => {
+    try {
+        const { title, description } = req.body;
+        const updated = await prisma.subject.update({
+            where: { id: Number(req.params.id) },
+            data: { title: title.trim(), description: description.trim() },
+        });
+        res.json(updated);
+    } catch {
+        res.status(500).json({ error: 'Ошибка обновления предмета' });
+    }
+});
+
+app.delete('/api/admin/subjects/:id', requireAdmin, async (req, res) => {
+    await prisma.subject.delete({ where: { id: Number(req.params.id) } });
+    res.json({ success: true });
+});
+
+app.post('/api/admin/blocks', requireAdmin, async (req, res) => {
+    const { subjectId, title } = req.body;
+    const block = await prisma.block.create({
+        data: { subjectId: Number(subjectId), title },
+        include: { questions: true },
+    });
+    res.json(block);
+});
+
+// Редактирование блока
+app.put('/api/admin/blocks/:id', requireAdmin, async (req, res) => {
+    try {
+        const { title } = req.body;
+        const updated = await prisma.block.update({
+            where: { id: Number(req.params.id) },
+            data: { title: title.trim() },
+        });
+        res.json(updated);
+    } catch {
+        res.status(500).json({ error: 'Ошибка обновления блока' });
+    }
+});
+
+app.delete('/api/admin/blocks/:id', requireAdmin, async (req, res) => {
+    await prisma.block.delete({ where: { id: Number(req.params.id) } });
+    res.json({ success: true });
+});
+
+app.post('/api/admin/block-questions', requireAdmin, async (req, res) => {
+    const { blockId, text, answer } = req.body;
+    const question = await prisma.blockQuestion.create({
+        data: { blockId: Number(blockId), text, answer },
+    });
+    res.json(question);
+});
+
+// Редактирование вопроса в блоке
+app.put('/api/admin/block-questions/:id', requireAdmin, async (req, res) => {
+    try {
+        const { text, answer } = req.body;
+        const updated = await prisma.blockQuestion.update({
+            where: { id: Number(req.params.id) },
+            data: { text: text.trim(), answer: answer.trim() },
+        });
+        res.json(updated);
+    } catch {
+        res.status(500).json({ error: 'Ошибка обновления вопроса' });
+    }
+});
+
+app.delete('/api/admin/block-questions/:id', requireAdmin, async (req, res) => {
+    await prisma.blockQuestion.delete({ where: { id: Number(req.params.id) } });
+    res.json({ success: true });
+});
+
+// Создание и удаление конкретного теста (Тест 1, Тест 2...)
+app.post('/api/admin/test-sets', requireAdmin, async (req, res) => {
+    const { subjectId, title } = req.body;
+    const testSet = await prisma.testSet.create({
+        data: { subjectId: Number(subjectId), title },
+        include: { questions: { include: { options: true } } },
+    });
+    res.json(testSet);
+});
+
+// Редактирование названия набора тестов (Тест 1, Тест 2...)
+app.put('/api/admin/test-sets/:id', requireAdmin, async (req, res) => {
+    try {
+        const { title } = req.body;
+        const updated = await prisma.testSet.update({
+            where: { id: Number(req.params.id) },
+            data: { title: title.trim() },
+        });
+        res.json(updated);
+    } catch {
+        res.status(500).json({ error: 'Ошибка обновления названия теста' });
+    }
+});
+
+app.delete('/api/admin/test-sets/:id', requireAdmin, async (req, res) => {
+    await prisma.testSet.delete({ where: { id: Number(req.params.id) } });
+    res.json({ success: true });
+});
+
+// Добавление вопроса внутрь выбранного теста (testSetId)
+app.post('/api/admin/tests', requireAdmin, async (req, res) => {
+    const { testSetId, text, isMultiple, explanation, options } = req.body;
+    const test = await prisma.testQuestion.create({
+        data: {
+            testSetId: Number(testSetId),
+            text,
+            isMultiple: Boolean(isMultiple),
+            explanation,
+            options: {
+                create: options.map((opt) => ({
+                    text: opt.text,
+                    isCorrect: Boolean(opt.isCorrect),
+                })),
+            },
+        },
+        include: { options: true },
+    });
+    res.json(test);
+});
+
+// Редактирование тестового вопроса и его вариантов ответа
+app.put('/api/admin/tests/:id', requireAdmin, async (req, res) => {
+    try {
+        const testId = Number(req.params.id);
+        const { text, isMultiple, explanation, options } = req.body;
+
+        const [, updated] = await prisma.$transaction([
+            prisma.testOption.deleteMany({ where: { testQuestionId: testId } }),
+            prisma.testQuestion.update({
+                where: { id: testId },
+                data: {
+                    text: text.trim(),
+                    isMultiple: Boolean(isMultiple),
+                    explanation: explanation?.trim() || '',
+                    options: {
+                        create: options.map((opt) => ({
+                            text: opt.text.trim(),
+                            isCorrect: Boolean(opt.isCorrect),
+                        })),
+                    },
+                },
+                include: { options: true },
+            }),
+        ]);
+
+        res.json(updated);
+    } catch (err) {
+        console.error('Ошибка обновления теста:', err);
+        res.status(500).json({ error: 'Ошибка обновления тестового вопроса' });
+    }
+});
+
+app.delete('/api/admin/tests/:id', requireAdmin, async (req, res) => {
+    await prisma.testQuestion.delete({ where: { id: Number(req.params.id) } });
+    res.json({ success: true });
+});
+
+
+// Обновление имени и пароля студента
+app.put('/api/student/profile', requireStudent, async (req, res) => {
+    try {
+        const { name, newPassword } = req.body;
+        const updateData = {};
+
+        if (name && name.trim()) {
+            updateData.name = name.trim();
+        }
+        if (newPassword && newPassword.trim().length >= 4) {
+            updateData.passwordHash = await bcrypt.hash(newPassword.trim(), 10);
+        }
+
+        const updated = await prisma.student.update({
+            where: { id: req.student.id },
+            data: updateData,
+        });
+
+        res.json({
+            id: updated.id,
+            name: updated.name,
+            email: updated.email,
+            xp: updated.xp,
+            level: updated.level,
+            streakDays: updated.streakDays,
+        });
+    } catch {
+        res.status(500).json({ error: 'Не удалось обновить профиль' });
+    }
+});
+
+// ==========================================
+// РЕЙТИНГ СТУДЕНТОВ (Топ-30 + позиция текущего студента)
+// ==========================================
+app.get('/api/student/leaderboard', requireStudent, async (req, res) => {
+    try {
+        // Получаем всех студентов, отсортированных по опыту (XP)
+        const allStudents = await prisma.student.findMany({
+            select: {
+                id: true,
+                name: true,
+                xp: true,
+                level: true,
+                streakDays: true,
+            },
+            orderBy: [{ xp: 'desc' }, { level: 'desc' }, { id: 'asc' }],
+        });
+
+        // Присваиваем каждому место (1, 2, 3...)
+        const rankedList = allStudents.map((st, index) => ({
+            ...st,
+            rank: index + 1,
+        }));
+
+        // Берём первые 30 человек
+        const top30 = rankedList.slice(0, 30);
+
+        // Находим место текущего студента в общем списке
+        const myIndex = rankedList.findIndex((st) => st.id === req.student.id);
+        const myEntry = myIndex !== -1 ? rankedList[myIndex] : null;
+        const aheadEntry = myIndex > 0 ? rankedList[myIndex - 1] : null;
+
+        res.json({
+            top30,
+            myEntry,
+            xpToNextRank: aheadEntry ? Math.max(1, aheadEntry.xp - myEntry.xp) : 0,
+            totalStudents: rankedList.length,
+        });
+    } catch {
+        res.status(500).json({ error: 'Не удалось загрузить рейтинг' });
+    }
+});
+
+
+// ==========================================
+// 6. ЧАТЫ И СООБЩЕНИЯ (Общий чат + Поддержка)
+// ==========================================
+
+// Студент получает сообщения (общий чат + свой личный диалог с админом)
+app.get('/api/student/messages', requireStudent, async (req, res) => {
+    try {
+        const general = await prisma.message.findMany({
+            where: { channel: 'GENERAL' },
+            orderBy: { createdAt: 'asc' },
+            take: 100,
+        });
+
+        const support = await prisma.message.findMany({
+            where: { channel: 'SUPPORT', studentId: req.student.id },
+            orderBy: { createdAt: 'asc' },
+            take: 100,
+        });
+
+        res.json({ general, support });
+    } catch {
+        res.status(500).json({ error: 'Ошибка загрузки сообщений' });
+    }
+});
+
+// Студент отправляет сообщение в общий чат или админу
+app.post('/api/student/messages', requireStudent, async (req, res) => {
+    try {
+        const { text, channel } = req.body;
+        if (!text || !text.trim()) {
+            return res.status(400).json({ error: 'Пустое сообщение' });
+        }
+        if (!['GENERAL', 'SUPPORT'].includes(channel)) {
+            return res.status(400).json({ error: 'Неверный канал' });
+        }
+
+        const student = await prisma.student.findUnique({
+            where: { id: req.student.id },
+        });
+
+        const msg = await prisma.message.create({
+            data: {
+                text: text.trim(),
+                channel,
+                senderRole: 'STUDENT',
+                senderName: student.name,
+                studentId: student.id,
+            },
+        });
+
+        res.json(msg);
+    } catch {
+        res.status(500).json({ error: 'Не удалось отправить сообщение' });
+    }
+});
+
+// Админ получает все диалоги поддержки (сгруппированные по студентам) и общий чат
+app.get('/api/admin/messages', requireAdmin, async (req, res) => {
+    try {
+        const general = await prisma.message.findMany({
+            where: { channel: 'GENERAL' },
+            orderBy: { createdAt: 'asc' },
+            take: 100,
+        });
+
+        const support = await prisma.message.findMany({
+            where: { channel: 'SUPPORT' },
+            include: { student: { select: { id: true, name: true, email: true } } },
+            orderBy: { createdAt: 'asc' },
+        });
+
+        res.json({ general, support });
+    } catch {
+        res.status(500).json({ error: 'Ошибка загрузки чатов' });
+    }
+});
+
+// Админ отвечает в общий чат или конкретному студенту
+app.post('/api/admin/messages', requireAdmin, async (req, res) => {
+    try {
+        const { text, channel, studentId } = req.body;
+        if (!text || !text.trim()) {
+            return res.status(400).json({ error: 'Пустое сообщение' });
+        }
+
+        const admin = await prisma.admin.findFirst();
+        // Для общего чата привязываем к первому студенту технически (т.к. studentId обязателен в схеме),
+        // либо к переданному studentId в личке
+        let targetStudentId = Number(studentId);
+        if (channel === 'GENERAL' && !targetStudentId) {
+            const firstStudent = await prisma.student.findFirst();
+            if (!firstStudent) {
+                return res.status(400).json({ error: 'В системе пока нет студентов' });
+            }
+            targetStudentId = firstStudent.id;
+        }
+
+        const msg = await prisma.message.create({
+            data: {
+                text: text.trim(),
+                channel,
+                senderRole: 'ADMIN',
+                senderName: admin?.name || 'Администратор',
+                studentId: targetStudentId,
+            },
+        });
+
+        res.json(msg);
+    } catch {
+        res.status(500).json({ error: 'Ошибка отправки ответа' });
+    }
+});
+
+// Студент редактирует своё сообщение
+app.put('/api/student/messages/:id', requireStudent, async (req, res) => {
+    try {
+        const messageId = Number(req.params.id);
+        const { text } = req.body;
+        if (!text || !text.trim()) {
+            return res.status(400).json({ error: 'Текст сообщения не может быть пустым' });
+        }
+
+        const existing = await prisma.message.findUnique({ where: { id: messageId } });
+        if (!existing || existing.senderRole !== 'STUDENT' || existing.studentId !== req.student.id) {
+            return res.status(403).json({ error: 'Вы можете редактировать только свои сообщения' });
+        }
+
+        const updated = await prisma.message.update({
+            where: { id: messageId },
+            data: { text: text.trim() },
+        });
+
+        res.json(updated);
+    } catch {
+        res.status(500).json({ error: 'Ошибка при редактировании сообщения' });
+    }
+});
+
+// Студент удаляет своё сообщение
+app.delete('/api/student/messages/:id', requireStudent, async (req, res) => {
+    try {
+        const messageId = Number(req.params.id);
+        const existing = await prisma.message.findUnique({ where: { id: messageId } });
+
+        if (!existing || existing.senderRole !== 'STUDENT' || existing.studentId !== req.student.id) {
+            return res.status(403).json({ error: 'Вы можете удалять только свои сообщения' });
+        }
+
+        await prisma.message.delete({ where: { id: messageId } });
+        res.json({ success: true });
+    } catch {
+        res.status(500).json({ error: 'Ошибка при удалении сообщения' });
+    }
+});
+
+// Админ редактирует своё сообщение
+app.put('/api/admin/messages/:id', requireAdmin, async (req, res) => {
+    try {
+        const messageId = Number(req.params.id);
+        const { text } = req.body;
+        if (!text || !text.trim()) {
+            return res.status(400).json({ error: 'Текст сообщения не может быть пустым' });
+        }
+
+        const existing = await prisma.message.findUnique({ where: { id: messageId } });
+        if (!existing || existing.senderRole !== 'ADMIN') {
+            return res.status(403).json({ error: 'Администратор может редактировать только свои сообщения' });
+        }
+
+        const updated = await prisma.message.update({
+            where: { id: messageId },
+            data: { text: text.trim() },
+        });
+
+        res.json(updated);
+    } catch {
+        res.status(500).json({ error: 'Ошибка при редактировании' });
+    }
+});
+
+// Админ удаляет любое сообщение (модерация)
+app.delete('/api/admin/messages/:id', requireAdmin, async (req, res) => {
+    try {
+        const messageId = Number(req.params.id);
+        await prisma.message.delete({ where: { id: messageId } });
+        res.json({ success: true });
+    } catch {
+        res.status(500).json({ error: 'Ошибка при удалении сообщения' });
+    }
+});
+
+// ==========================================
+// 7. МИНИ-ИГРЫ: КРЕСТИКИ-НОЛИКИ (В памяти сервера)
+// ==========================================
+const onlineStudents = new Map(); // studentId -> { id, name, level, xp, lastSeen }
+const gameInvites = new Map();    // inviteId -> { id, fromId, fromName, toId, toName, createdAt }
+const activeGames = new Map();    // gameId -> { id, playerX, playerO, board, turn, winner, isDraw, xpAwarded }
+
+const WIN_LINES = [
+    [0, 1, 2], [3, 4, 5], [6, 7, 8], // горизонтали
+    [0, 3, 6], [1, 4, 7], [2, 5, 8], // вертикали
+    [0, 4, 8], [2, 4, 6],            // диагонали
+];
+
+function checkTicTacToeWinner(board) {
+    for (const [a, b, c] of WIN_LINES) {
+        if (board[a] && board[a] === board[b] && board[a] === board[c]) {
+            return board[a]; // 'X' или 'O'
+        }
+    }
+    return null;
+}
+
+// Лобби: обновляем статус "онлайн", возвращаем игроков, приглашения и текущую игру
+app.get('/api/student/games/lobby', requireStudent, async (req, res) => {
+    try {
+        const me = await prisma.student.findUnique({
+            where: { id: req.student.id },
+            select: { id: true, name: true, level: true, xp: true },
+        });
+        if (!me) return res.status(404).json({ error: 'Студент не найден' });
+
+        const now = Date.now();
+        onlineStudents.set(me.id, { ...me, lastSeen: now });
+
+        // Очищаем тех, кто закрыл вкладку больше 15 секунд назад
+        for (const [id, st] of onlineStudents.entries()) {
+            if (now - st.lastSeen > 15000) onlineStudents.delete(id);
+        }
+
+        // Очищаем старые приглашения (старше 2 минут)
+        for (const [invId, inv] of gameInvites.entries()) {
+            if (now - inv.createdAt > 120000) gameInvites.delete(invId);
+        }
+
+        const onlinePlayers = Array.from(onlineStudents.values()).filter(
+            (st) => st.id !== me.id
+        );
+
+        const incomingInvites = Array.from(gameInvites.values()).filter(
+            (inv) => inv.toId === me.id
+        );
+
+        const outgoingInvites = Array.from(gameInvites.values()).filter(
+            (inv) => inv.fromId === me.id
+        );
+
+        // Ищем активную игру с участием текущего студента
+        const currentGame =
+            Array.from(activeGames.values()).find(
+                (g) => g.playerX.id === me.id || g.playerO.id === me.id
+            ) || null;
+
+        res.json({
+            onlinePlayers,
+            incomingInvites,
+            outgoingInvites,
+            activeGame: currentGame,
+        });
+    } catch {
+        res.status(500).json({ error: 'Ошибка загрузки игрового лобби' });
+    }
+});
+
+// Отправить приглашение на игру другому студенту
+app.post('/api/student/games/invite', requireStudent, async (req, res) => {
+    const toId = Number(req.body.toStudentId);
+    const fromPlayer = onlineStudents.get(req.student.id);
+    const toPlayer = onlineStudents.get(toId);
+
+    if (!fromPlayer || !toPlayer) {
+        return res.status(400).json({ error: 'Игрок сейчас не в сети' });
+    }
+
+    // Проверяем, нет ли уже активного приглашения между ними
+    const alreadyInvited = Array.from(gameInvites.values()).some(
+        (inv) => inv.fromId === fromPlayer.id && inv.toId === toPlayer.id
+    );
+    if (alreadyInvited) {
+        return res.status(400).json({ error: 'Приглашение уже отправлено' });
+    }
+
+    const id = `${fromPlayer.id}_${toPlayer.id}_${Date.now()}`;
+    const invite = {
+        id,
+        fromId: fromPlayer.id,
+        fromName: fromPlayer.name,
+        toId: toPlayer.id,
+        toName: toPlayer.name,
+        createdAt: Date.now(),
+    };
+
+    gameInvites.set(id, invite);
+    res.json(invite);
+});
+
+// Принять или отклонить приглашение
+app.post('/api/student/games/invite/:id/respond', requireStudent, async (req, res) => {
+    const invite = gameInvites.get(req.params.id);
+    if (!invite || invite.toId !== req.student.id) {
+        return res.status(404).json({ error: 'Приглашение не найдено или устарело' });
+    }
+
+    gameInvites.delete(invite.id);
+
+    if (!req.body.accept) {
+        return res.json({ declined: true });
+    }
+
+    // Создаём динамическую партию (пригласивший играет за X, принявший — за O)
+    const gameId = `game_${Date.now()}`;
+    const newGame = {
+        id: gameId,
+        playerX: { id: invite.fromId, name: invite.fromName },
+        playerO: { id: invite.toId, name: invite.toName },
+        board: Array(9).fill(null),
+        turn: 'X',
+        winner: null,     // null | 'X' | 'O'
+        winnerName: null,
+        isDraw: false,
+        xpAwarded: false,
+    };
+
+    activeGames.set(gameId, newGame);
+    res.json({ game: newGame });
+});
+
+// Сделать ход в игре
+app.post('/api/student/games/:id/move', requireStudent, async (req, res) => {
+    const game = activeGames.get(req.params.id);
+    if (!game) return res.status(404).json({ error: 'Игра не найдена' });
+    if (game.winner || game.isDraw) return res.json(game);
+
+    const index = Number(req.body.index);
+    if (index < 0 || index > 8 || game.board[index] !== null) {
+        return res.status(400).json({ error: 'Недопустимый ход' });
+    }
+
+    // Проверяем, чей сейчас ход
+    const mySymbol =
+        game.playerX.id === req.student.id
+            ? 'X'
+            : game.playerO.id === req.student.id
+                ? 'O'
+                : null;
+
+    if (!mySymbol || mySymbol !== game.turn) {
+        return res.status(403).json({ error: 'Сейчас ход соперника' });
+    }
+
+    game.board[index] = mySymbol;
+
+    const winSymbol = checkTicTacToeWinner(game.board);
+    if (winSymbol) {
+        game.winner = winSymbol;
+        const winnerPlayer = winSymbol === 'X' ? game.playerX : game.playerO;
+        game.winnerName = winnerPlayer.name;
+
+        // Начисляем +25 XP победителю в базу данных
+        if (!game.xpAwarded) {
+            game.xpAwarded = true;
+            const st = await prisma.student.findUnique({ where: { id: winnerPlayer.id } });
+            if (st) {
+                const nextXp = st.xp + 25;
+                await prisma.student.update({
+                    where: { id: st.id },
+                    data: { xp: nextXp, level: Math.floor(nextXp / 100) + 1 },
+                });
+            }
+        }
+    } else if (game.board.every((cell) => cell !== null)) {
+        game.isDraw = true;
+
+        // При ничьей начисляем по +5 XP обоим игрокам
+        if (!game.xpAwarded) {
+            game.xpAwarded = true;
+            for (const p of [game.playerX, game.playerO]) {
+                const st = await prisma.student.findUnique({ where: { id: p.id } });
+                if (st) {
+                    const nextXp = st.xp + 5;
+                    await prisma.student.update({
+                        where: { id: st.id },
+                        data: { xp: nextXp, level: Math.floor(nextXp / 100) + 1 },
+                    });
+                }
+            }
+        }
+    } else {
+        game.turn = game.turn === 'X' ? 'O' : 'X';
+    }
+
+    res.json(game);
+});
+
+// Выйти из завершённой или текущей игры обратно в лобби
+app.post('/api/student/games/:id/leave', requireStudent, (req, res) => {
+    const game = activeGames.get(req.params.id);
+    if (game && (game.playerX.id === req.student.id || game.playerO.id === req.student.id)) {
+        activeGames.delete(req.params.id);
+    }
+    res.json({ success: true });
+});
+
+app.listen(PORT, () => {
+    console.log('🚀 Сервер запущен на порту ${PORT}');
+});

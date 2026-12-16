@@ -1,0 +1,110 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// 1. Отдельная таблица Администратора
+model Admin {
+  id           Int      @id @default(autoincrement())
+  email        String   @unique
+  name         String
+  passwordHash String
+  createdAt    DateTime @default(now())
+}
+
+// 2. Отдельная таблица Студента (с геймфикацией)
+model Student {
+  id           Int          @id @default(autoincrement())
+  email        String       @unique
+  name         String
+  passwordHash String
+  xp           Int          @default(0)
+  level        Int          @default(1)
+  streakDays   Int          @default(1)
+  lastActiveAt DateTime     @default(now())
+  testResults  TestResult[]
+  messages     Message[]
+}
+
+model Message {
+  id         Int      @id @default(autoincrement())
+  text       String
+  channel    String   // "GENERAL" (общий чат) или "SUPPORT" (личный диалог с админом)
+  senderRole String   // "STUDENT" или "ADMIN"
+  senderName String
+  studentId  Int      // Владелец диалога (или автор, если это общий чат)
+  student    Student  @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  createdAt  DateTime @default(now())
+}
+
+// 3. Учебные дисциплины
+model Subject {
+  id          Int          @id @default(autoincrement())
+  title       String
+  description String?
+  blocks      Block[]
+  testSets    TestSet[]
+  testResults TestResult[]
+}
+
+model TestSet {
+  id        Int            @id @default(autoincrement())
+  title     String         // Например: "Тест 1" или "Вариант 2"
+  subjectId Int
+  subject   Subject        @relation(fields: [subjectId], references: [id], onDelete: Cascade)
+  questions TestQuestion[]
+}
+
+// 4. Тематические блоки (Блок 1, Блок 2...)
+model Block {
+  id        Int             @id @default(autoincrement())
+  title     String
+  subjectId Int
+  subject   Subject         @relation(fields: [subjectId], references: [id], onDelete: Cascade)
+  questions BlockQuestion[]
+}
+
+// 5. Вопросы внутри блоков (используются в Подготовке, Практике и Карточках)
+model BlockQuestion {
+  id      Int    @id @default(autoincrement())
+  text    String
+  answer  String
+  blockId Int
+  block   Block  @relation(fields: [blockId], references: [id], onDelete: Cascade)
+}
+
+// 6. Тестовые вопросы (4 варианта ответа + объяснение)
+model TestQuestion {
+  id          Int          @id @default(autoincrement())
+  text        String
+  isMultiple  Boolean      @default(false)
+  explanation String?
+  testSetId   Int
+  testSet     TestSet      @relation(fields: [testSetId], references: [id], onDelete: Cascade)
+  options     TestOption[]
+}
+
+// 7. Варианты ответов для тестов
+model TestOption {
+  id             Int          @id @default(autoincrement())
+  text           String
+  isCorrect      Boolean      @default(false)
+  testQuestionId Int
+  testQuestion   TestQuestion @relation(fields: [testQuestionId], references: [id], onDelete: Cascade)
+}
+
+// 8. История прохождения тестов студентом
+model TestResult {
+  id           Int      @id @default(autoincrement())
+  correctCount Int
+  wrongCount   Int
+  createdAt    DateTime @default(now())
+  studentId    Int
+  student      Student  @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  subjectId    Int
+  subject      Subject  @relation(fields: [subjectId], references: [id], onDelete: Cascade)
+}

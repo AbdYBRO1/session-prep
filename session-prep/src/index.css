@@ -1,0 +1,16 @@
+@import "tailwindcss";
+
+@theme {
+  --color-bg-main: #181013;      /* Основной мягкий фон */
+  --color-surface: #24171C;      /* Фон карточек и шапки (вместо белого) */
+  --color-card: #3B252D;         /* Панели, плашки, рамки */
+  --color-secondary: #A66373;    /* Второстепенные акценты и hover */
+  --color-primary: #D48496;      /* Главные кнопки и активная тема */
+  --color-text-main: #F4E6E9;    /* Основной тёмно-коричневый текст */
+}
+
+body {
+  background-color: var(--color-bg-main);
+  color: var(--color-text-main);
+  font-family: system-ui, -apple-system, sans-serif;
+}
