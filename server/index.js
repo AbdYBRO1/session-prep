@@ -1275,6 +1275,74 @@ app.post('/api/admin/import-json', requireAdmin, async (req, res) => {
     }
 });
 
+
+// Проверка ответа студента на вопрос из блока с помощью Gemini AI
+app.post('/api/student/check-answer', requireStudent, async (req, res) => {
+  try {
+    const { questionText, correctAnswer, userAnswer } = req.body;
+
+    if (!userAnswer || !userAnswer.trim()) {
+      return res.status(400).json({ error: 'Напишите ваш ответ перед проверкой.' });
+    }
+
+    const apiKey = process.env.GEMINI_API_KEY;
+    if (!apiKey) {
+      return res.status(500).json({ error: 'API-ключ ИИ не настроен на сервере.' });
+    }
+
+    const prompt = `Ты — доброжелательный и опытный преподаватель, помогающий студенту готовиться к экзамену.
+Оцени ответ студента, сравнив его с эталонным правильным ответом. Не требуй дословного совпадения: если суть передана верно своими словами — засчитывай как правильный ответ. Отвечай на том же языке, на котором написан вопрос.
+
+Вопрос: "${questionText}"
+Эталонный ответ: "${correctAnswer}"
+Ответ студента: "${userAnswer.trim()}"
+
+Верни ответ строго в формате JSON со следующими полями:
+- "status": одно из трёх значений:
+  - "correct" (если ответ полностью верный или передаёт главную суть),
+  - "partial" (если мысль правильная, но упущены важные детали или термины),
+  - "incorrect" (если ответ неверный или не по теме).
+- "feedback": твой живой, поддерживающий комментарий для студента (2–4 предложения). Если всё верно — похвали; если "partial" или "incorrect" — мягко подскажи, какие именно пункты нужно уточнить или дополнить.`;
+
+    const response = await fetch(
+      `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key=${apiKey}`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          contents: [{ parts: [{ text: prompt }] }],
+          generationConfig: {
+            responseMimeType: 'application/json',
+            temperature: 0.3,
+          },
+        }),
+      }
+    );
+
+    if (!response.ok) {
+      const errData = await response.text();
+      console.error('Ошибка Gemini API:', errData);
+      return res.status(502).json({ error: 'Не удалось получить ответ от ИИ. Попробуйте ещё раз.' });
+    }
+
+    const data = await response.json();
+    const rawText = data.candidates?.[0]?.content?.parts?.[0]?.text;
+
+    if (!rawText) {
+      return res.status(502).json({ error: 'Пустой ответ от ИИ.' });
+    }
+
+    const result = JSON.parse(rawText);
+    res.json({
+      status: result.status || 'partial',
+      feedback: result.feedback || 'Не удалось сформировать разбор.',
+    });
+  } catch (err) {
+    console.error('Ошибка при проверке ответа через ИИ:', err);
+    res.status(500).json({ error: 'Внутренняя ошибка сервера при проверке ответа.' });
+  }
+});
+
 app.listen(PORT, () => {
     console.log(`🚀 Сервер запущен на порту ${PORT}`);
 });

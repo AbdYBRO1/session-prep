@@ -1,12 +1,22 @@
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
+import { API_BASE_URL } from '../../config';
 import RoseBackground from '../../components/RoseBackground';
 import { FiArrowLeft, FiBookOpen, FiShuffle, FiRefreshCw, FiChevronDown, FiChevronUp } from 'react-icons/fi';
 
-export default function QuestionsPage({ subject, stats, onAddXp }) {
+const API_URL = `${API_BASE_URL}/api`;
+
+export default function QuestionsPage({ subject, stats, onAddXp, token }) {
   const [mode, setMode] = useState('prep'); // 'prep' | 'practice'
   const [openAnswers, setOpenAnswers] = useState({});
   const [ticket, setTicket] = useState([]);
+
+  // Храним ответы и вердикты ИИ по ID каждого вопроса в билете: { [item.id]: ... }
+  const [userAnswers, setUserAnswers] = useState({});
+  const [aiResults, setAiResults] = useState({});
+  const [checkingAiIds, setCheckingAiIds] = useState({});
+  const [rewardedIds, setRewardedIds] = useState({});
+
 
   const blocks = subject?.blocks || [];
   const hasQuestions = blocks.some((b) => b.questions && b.questions.length > 0);
@@ -15,7 +25,7 @@ export default function QuestionsPage({ subject, stats, onAddXp }) {
   if (!subject || blocks.length === 0 || !hasQuestions) {
     return (
       <div className="relative isolate min-h-screen bg-bg-main text-text-main flex flex-col items-center justify-center p-6 text-center">
-<RoseBackground photoOpacity="opacity-15" petalCount={7} moteCount={4} />
+        <RoseBackground photoOpacity="opacity-15" petalCount={7} moteCount={4} />
         <div className="max-w-md bg-surface/80 backdrop-blur-sm rounded-3xl p-8 border-2 border-card shadow-lg">
           <FiBookOpen className="mx-auto mb-4 text-primary" size={40} />
           <h2 className="text-xl font-bold mb-2">Материалы по этому разделу скоро появятся</h2>
@@ -52,13 +62,62 @@ export default function QuestionsPage({ subject, stats, onAddXp }) {
         };
       });
     setTicket(generated);
+    setUserAnswers({});
+    setAiResults({});
+    setCheckingAiIds({});
+    setRewardedIds({});
     setOpenAnswers({});
     onAddXp(5);
   };
 
+  const handleRetryQuestion = (itemId) => {
+    setAiResults((prev) => ({ ...prev, [itemId]: null }));
+    // Если хотите, чтобы при повторной попытке текст полностью очищался, раскомментируйте строку ниже:
+    setUserAnswers((prev) => ({ ...prev, [itemId]: '' }));
+  };
+
+  const handleCheckWithAi = async (item) => {
+    const answerText = (userAnswers[item.id] || '').trim();
+    if (!answerText || !item) return;
+
+    const authToken = token || localStorage.getItem('student_token');
+    setCheckingAiIds((prev) => ({ ...prev, [item.id]: true }));
+    setAiResults((prev) => ({ ...prev, [item.id]: null }));
+
+    try {
+      const res = await fetch(`${API_URL}/student/check-answer`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${authToken}`,
+        },
+        body: JSON.stringify({
+          questionText: item.text,
+          correctAnswer: item.answer,
+          userAnswer: answerText,
+        }),
+      });
+
+      const data = await res.json();
+      if (res.ok) {
+        setAiResults((prev) => ({ ...prev, [item.id]: data }));
+        if (data.status === 'correct' && !rewardedIds[item.id]) {
+          setRewardedIds((prev) => ({ ...prev, [item.id]: true }));
+          onAddXp(5);
+        }
+      } else {
+        alert(data.error || 'Ошибка проверки ИИ');
+      }
+    } catch {
+      alert('Ошибка соединения с сервером.');
+    } finally {
+      setCheckingAiIds((prev) => ({ ...prev, [item.id]: false }));
+    }
+  };
+
   return (
     <div className="relative isolate min-h-screen bg-bg-main text-text-main pb-16">
-<RoseBackground photoOpacity="opacity-15" petalCount={7} moteCount={4} />
+      <RoseBackground photoOpacity="opacity-15" petalCount={7} moteCount={4} />
       <header className="bg-surface/80 backdrop-blur-sm border-b border-card sticky top-0 z-10">
         <div className="max-w-4xl mx-auto px-6 py-4 flex flex-wrap items-center justify-between gap-4">
           <Link
@@ -81,22 +140,24 @@ export default function QuestionsPage({ subject, stats, onAddXp }) {
         <div className="flex p-1.5 rounded-2xl bg-surface/80 backdrop-blur-sm border border-card mb-8 max-w-md mx-auto">
           <button
             onClick={() => setMode('prep')}
-            className={`flex-1 py-2.5 rounded-xl text-sm font-bold transition cursor-pointer ${
-              mode === 'prep' ? 'bg-primary text-bg-main' : 'opacity-75 hover:opacity-100'
-            }`}
+            className={`flex-1 py-2.5 rounded-xl text-sm font-bold transition cursor-pointer ${mode === 'prep' ? 'bg-primary text-bg-main' : 'opacity-75 hover:opacity-100'
+              }`}
           >
-            <span className="inline-flex items-center gap-1.5"><FiBookOpen size={16} /> Подготовка</span>
+            <span className="inline-flex items-center gap-1.5">
+              <FiBookOpen size={16} /> Подготовка
+            </span>
           </button>
           <button
             onClick={() => {
               setMode('practice');
               if (ticket.length === 0) generateTicket();
             }}
-            className={`flex-1 py-2.5 rounded-xl text-sm font-bold transition cursor-pointer ${
-              mode === 'practice' ? 'bg-primary text-bg-main' : 'opacity-75 hover:opacity-100'
-            }`}
+            className={`flex-1 py-2.5 rounded-xl text-sm font-bold transition cursor-pointer ${mode === 'practice' ? 'bg-primary text-bg-main' : 'opacity-75 hover:opacity-100'
+              }`}
           >
-            <span className="inline-flex items-center gap-1.5"><FiShuffle size={16} /> Практика (Билет)</span>
+            <span className="inline-flex items-center gap-1.5">
+              <FiShuffle size={16} /> Практика (Билет)
+            </span>
           </button>
         </div>
 
@@ -123,7 +184,15 @@ export default function QuestionsPage({ subject, stats, onAddXp }) {
                             {idx + 1}. {q.text}
                           </span>
                           <span className="text-xs font-bold text-primary shrink-0">
-                            {isOpen ? <span className="inline-flex items-center gap-1">Скрыть <FiChevronUp size={14} /></span> : <span className="inline-flex items-center gap-1">Ответ <FiChevronDown size={14} /></span>}
+                            {isOpen ? (
+                              <span className="inline-flex items-center gap-1">
+                                Скрыть <FiChevronUp size={14} />
+                              </span>
+                            ) : (
+                              <span className="inline-flex items-center gap-1">
+                                Ответ <FiChevronDown size={14} />
+                              </span>
+                            )}
                           </span>
                         </button>
                         {isOpen && (
@@ -149,12 +218,18 @@ export default function QuestionsPage({ subject, stats, onAddXp }) {
                 onClick={generateTicket}
                 className="px-4 py-2 rounded-xl bg-primary text-bg-main text-xs font-bold hover:bg-secondary transition cursor-pointer"
               >
-                <span className="inline-flex items-center gap-1.5"><FiRefreshCw size={14} /> Новый билет</span>
+                <span className="inline-flex items-center gap-1.5">
+                  <FiRefreshCw size={14} /> Новый билет
+                </span>
               </button>
             </div>
 
             {ticket.map((item, idx) => {
               const isOpen = !!openAnswers[`ticket_${item.id}`];
+              const currentAnswer = userAnswers[item.id] || '';
+              const currentAiResult = aiResults[item.id];
+              const isChecking = !!checkingAiIds[item.id];
+
               return (
                 <div key={item.id} className="bg-surface/80 backdrop-blur-sm rounded-2xl p-6 border border-card">
                   <span className="text-xs font-bold px-2.5 py-1 rounded-lg bg-card text-primary">
@@ -163,14 +238,77 @@ export default function QuestionsPage({ subject, stats, onAddXp }) {
                   <h3 className="font-bold text-base mt-3 mb-4">
                     Вопрос {idx + 1}: {item.text}
                   </h3>
-                  <button
-                    onClick={() => toggleAnswer(`ticket_${item.id}`)}
-                    className="px-4 py-2 rounded-xl bg-card hover:bg-secondary hover:text-bg-main text-xs font-bold transition cursor-pointer"
-                  >
-                    {isOpen ? 'Скрыть ответ' : 'Проверить себя'}
-                  </button>
+
+                  <div className="mt-4 space-y-3">
+                    <label className="block text-xs font-bold uppercase tracking-wider opacity-75">
+                      Ваш ответ своими словами:
+                    </label>
+                    <textarea
+                      rows={3}
+                      value={currentAnswer}
+                      disabled={isChecking || Boolean(currentAiResult)}
+                      onChange={(e) =>
+                        setUserAnswers((prev) => ({ ...prev, [item.id]: e.target.value }))
+                      }
+                      placeholder="Напишите, как вы понимаете этот вопрос..."
+                      className="w-full p-3.5 rounded-xl bg-bg-main border border-card focus:border-primary outline-none text-sm"
+                    />
+
+                    <div className="flex flex-wrap items-center gap-3">
+                      {!currentAiResult && (
+                        <button
+                          type="button"
+                          onClick={() => handleCheckWithAi(item)}
+                          disabled={isChecking || !currentAnswer.trim()}
+                          className="px-5 py-2.5 rounded-xl bg-primary text-bg-main text-xs font-bold hover:bg-secondary transition disabled:opacity-50 cursor-pointer"
+                        >
+                          {isChecking ? '🤖 ИИ анализирует ответ...' : '🤖 Проверить через ИИ'}
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => toggleAnswer(`ticket_${item.id}`)}
+                        className="px-4 py-2.5 rounded-xl bg-card hover:bg-secondary hover:text-bg-main text-xs font-bold transition cursor-pointer"
+                      >
+                        {isOpen ? 'Скрыть эталонный ответ' : 'Эталонный ответ'}
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Блок с результатом проверки ИИ */}
+                  {currentAiResult && (
+                    <div
+                      className={`mt-4 p-4 rounded-2xl border text-sm space-y-3 ${currentAiResult.status === 'correct'
+                          ? 'bg-emerald-950/40 border-emerald-500/40 text-emerald-200'
+                          : currentAiResult.status === 'partial'
+                            ? 'bg-amber-950/40 border-amber-500/40 text-amber-200'
+                            : 'bg-rose-950/40 border-rose-500/40 text-rose-200'
+                        }`}
+                    >
+                      <div className="space-y-1.5">
+                        <div className="font-bold text-xs uppercase tracking-wider">
+                          {currentAiResult.status === 'correct' && '✅ Отлично! Ответ засчитан (+5 XP)'}
+                          {currentAiResult.status === 'partial' && '⚠️ Почти верно, но есть что уточнить'}
+                          {currentAiResult.status === 'incorrect' && '❌ Стоит повторить тему'}
+                        </div>
+                        <p className="leading-relaxed opacity-95">{currentAiResult.feedback}</p>
+                      </div>
+
+                      <div className="pt-1">
+                        <button
+                          type="button"
+                          onClick={() => handleRetryQuestion(item.id)}
+                          className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-bg-main/70 hover:bg-bg-main border border-current/25 text-xs font-bold transition cursor-pointer"
+                        >
+                          <FiRefreshCw size={13} /> Попробовать ещё раз
+                        </button>
+                      </div>
+                    </div>
+                  )}
+
                   {isOpen && (
                     <div className="mt-4 p-4 rounded-xl bg-bg-main border border-card text-sm leading-relaxed">
+                      <div className="text-xs font-bold uppercase opacity-60 mb-1">Эталонный ответ:</div>
                       {item.answer}
                     </div>
                   )}
