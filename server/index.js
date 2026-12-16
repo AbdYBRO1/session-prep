@@ -17,19 +17,44 @@ app.use(express.json());
 
 
 // Вспомогательная функция расчёта ударного режима (Streak)
-function calculateNewStreak(lastActiveAt, currentStreak) {
+async function calculateNewStreak(student) {
     const now = new Date();
-    const last = new Date(lastActiveAt);
+    const offsetMs = 5 * 60 * 60 * 1000;
+    const todayStr = new Date(now.getTime() + offsetMs).toISOString().slice(0, 10);
 
-    // Обнуляем часы/минуты, чтобы сравнивать только календарные дни
-    const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-    const lastDay = new Date(last.getFullYear(), last.getMonth(), last.getDate());
+    if (student.lastActiveAt) {
+        const lastStr = new Date(new Date(student.lastActiveAt).getTime() + offsetMs)
+            .toISOString()
+            .slice(0, 10);
+        // Если сегодня стрик уже засчитан — просто возвращаем студента (если вдруг было 0, ставим 1)
+        if (lastStr === todayStr) {
+            if (student.streakDays > 0) return student;
+        }
 
-    const diffDays = Math.round((today - lastDay) / (1000 * 60 * 60 * 24));
+        const yesterdayStr = new Date(now.getTime() + offsetMs - 24 * 60 * 60 * 1000)
+            .toISOString()
+            .slice(0, 10);
 
-    if (diffDays === 0) return currentStreak || 1; // Уже заходил сегодня
-    if (diffDays === 1) return currentStreak + 1;    // Заходил вчера — серия продолжается!
-    return 1;                                        // Пропустил больше 1 дня — сброс до 1
+        const nextStreak = lastStr === yesterdayStr ? student.streakDays + 1 : 1;
+        return await prisma.student.update({
+            where: { id: student.id },
+            data: {
+                streakDays: nextStreak,
+                lastActiveAt: now,
+            },
+        });
+
+
+    }
+
+    // Если студент заходит впервые после обновления
+    return await prisma.student.update({
+        where: { id: student.id },
+        data: {
+            streakDays: 1,
+            lastActiveAt: now,
+        },
+    });
 }
 
 function hasVersionConflict(record, clientUpdatedAt) {
@@ -93,7 +118,7 @@ app.post('/api/student/login', async (req, res) => {
         }
 
         // Обновляем Streak при входе
-        const updatedStreak = calculateNewStreak(student.lastActiveAt, student.streakDays);
+        const updatedStreak = await calculateNewStreak(student);
         const updatedStudent = await prisma.student.update({
             where: { id: student.id },
             data: { streakDays: updatedStreak, lastActiveAt: new Date() },
@@ -267,6 +292,9 @@ app.get('/api/student/me', requireStudent, async (req, res) => {
     });
 
     if (!student) return res.status(404).json({ error: 'Студент не найден' });
+
+
+    student = await calculateNewStreak(student);
 
     res.json({
         id: student.id,
@@ -1278,19 +1306,19 @@ app.post('/api/admin/import-json', requireAdmin, async (req, res) => {
 
 // Проверка ответа студента на вопрос из блока с помощью Gemini AI
 app.post('/api/student/check-answer', requireStudent, async (req, res) => {
-  try {
-    const { questionText, correctAnswer, userAnswer } = req.body;
+    try {
+        const { questionText, correctAnswer, userAnswer } = req.body;
 
-    if (!userAnswer || !userAnswer.trim()) {
-      return res.status(400).json({ error: 'Напишите ваш ответ перед проверкой.' });
-    }
+        if (!userAnswer || !userAnswer.trim()) {
+            return res.status(400).json({ error: 'Напишите ваш ответ перед проверкой.' });
+        }
 
-    const apiKey = process.env.GEMINI_API_KEY;
-    if (!apiKey) {
-      return res.status(500).json({ error: 'API-ключ ИИ не настроен на сервере.' });
-    }
+        const apiKey = process.env.GEMINI_API_KEY;
+        if (!apiKey) {
+            return res.status(500).json({ error: 'API-ключ ИИ не настроен на сервере.' });
+        }
 
-    const prompt = `Ты — доброжелательный и опытный преподаватель, помогающий студенту готовиться к экзамену.
+        const prompt = `Ты — доброжелательный и опытный преподаватель, помогающий студенту готовиться к экзамену.
 Оцени ответ студента, сравнив его с эталонным правильным ответом. Не требуй дословного совпадения: если суть передана верно своими словами — засчитывай как правильный ответ. Отвечай на том же языке, на котором написан вопрос.
 
 Вопрос: "${questionText}"
@@ -1304,43 +1332,43 @@ app.post('/api/student/check-answer', requireStudent, async (req, res) => {
   - "incorrect" (если ответ неверный или не по теме).
 - "feedback": твой живой, поддерживающий комментарий для студента (2–4 предложения). Если всё верно — похвали; если "partial" или "incorrect" — мягко подскажи, какие именно пункты нужно уточнить или дополнить.`;
 
-    const response = await fetch(
-      `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key=${apiKey}`,
-      {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          contents: [{ parts: [{ text: prompt }] }],
-          generationConfig: {
-            responseMimeType: 'application/json',
-            temperature: 0.3,
-          },
-        }),
-      }
-    );
+        const response = await fetch(
+            `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key=${apiKey}`,
+            {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    contents: [{ parts: [{ text: prompt }] }],
+                    generationConfig: {
+                        responseMimeType: 'application/json',
+                        temperature: 0.3,
+                    },
+                }),
+            }
+        );
 
-    if (!response.ok) {
-      const errData = await response.text();
-      console.error('Ошибка Gemini API:', errData);
-      return res.status(502).json({ error: 'Не удалось получить ответ от ИИ. Попробуйте ещё раз.' });
+        if (!response.ok) {
+            const errData = await response.text();
+            console.error('Ошибка Gemini API:', errData);
+            return res.status(502).json({ error: 'Не удалось получить ответ от ИИ. Попробуйте ещё раз.' });
+        }
+
+        const data = await response.json();
+        const rawText = data.candidates?.[0]?.content?.parts?.[0]?.text;
+
+        if (!rawText) {
+            return res.status(502).json({ error: 'Пустой ответ от ИИ.' });
+        }
+
+        const result = JSON.parse(rawText);
+        res.json({
+            status: result.status || 'partial',
+            feedback: result.feedback || 'Не удалось сформировать разбор.',
+        });
+    } catch (err) {
+        console.error('Ошибка при проверке ответа через ИИ:', err);
+        res.status(500).json({ error: 'Внутренняя ошибка сервера при проверке ответа.' });
     }
-
-    const data = await response.json();
-    const rawText = data.candidates?.[0]?.content?.parts?.[0]?.text;
-
-    if (!rawText) {
-      return res.status(502).json({ error: 'Пустой ответ от ИИ.' });
-    }
-
-    const result = JSON.parse(rawText);
-    res.json({
-      status: result.status || 'partial',
-      feedback: result.feedback || 'Не удалось сформировать разбор.',
-    });
-  } catch (err) {
-    console.error('Ошибка при проверке ответа через ИИ:', err);
-    res.status(500).json({ error: 'Внутренняя ошибка сервера при проверке ответа.' });
-  }
 });
 
 app.listen(PORT, () => {
