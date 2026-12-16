@@ -177,7 +177,7 @@ app.get('/api/admin/admins', requireAdmin, async (req, res) => {
 // Создать нового администратора
 app.post('/api/admin/admins', requireAdmin, async (req, res) => {
     try {
-        const { email, password } = req.body;
+        const { email,name, password } = req.body;
         if (!email?.trim() || !name?.trim() || !password || password.trim().length < 4) {
             return res
                 .status(400)
