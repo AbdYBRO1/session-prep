@@ -177,7 +177,7 @@ app.get('/api/admin/admins', requireAdmin, async (req, res) => {
 // Создать нового администратора
 app.post('/api/admin/admins', requireAdmin, async (req, res) => {
     try {
-        const { email,name, password } = req.body;
+        const { email, name, password } = req.body;
         if (!email?.trim() || !name?.trim() || !password || password.trim().length < 4) {
             return res
                 .status(400)
@@ -428,9 +428,17 @@ app.post('/api/admin/subjects', requireAdmin, async (req, res) => {
 // Редактирование предмета
 app.put('/api/admin/subjects/:id', requireAdmin, async (req, res) => {
     try {
+        const id = Number(req.params.id);
         const { title, description, updatedAt } = req.body;
 
+        if (!title || !title.trim()) {
+            return res.status(400).json({ error: 'Название предмета не может быть пустым' });
+        }
+
         const current = await prisma.subject.findUnique({ where: { id } });
+        if (!current) {
+            return res.status(404).json({ error: 'Предмет не найден или уже удалён' });
+        }
         if (hasVersionConflict(current, updatedAt)) {
             return res.status(409).json({
                 error: 'Конфликт: другой администратор уже обновил этот предмет.',
@@ -438,8 +446,8 @@ app.put('/api/admin/subjects/:id', requireAdmin, async (req, res) => {
         }
 
         const updated = await prisma.subject.update({
-            where: { id: Number(req.params.id) },
-            data: { title: title.trim(), description: description.trim() },
+            where: { id },
+            data: { title: title.trim(), description: (description || '').trim() },
         });
         res.json(updated);
     } catch {
@@ -480,9 +488,18 @@ app.post('/api/admin/blocks', requireAdmin, async (req, res) => {
 // Редактирование блока
 app.put('/api/admin/blocks/:id', requireAdmin, async (req, res) => {
     try {
+        const id = Number(req.params.id);
         const { title, updatedAt } = req.body;
 
+        if (!title || !title.trim()) {
+            return res.status(400).json({ error: 'Название блока не может быть пустым' });
+        }
+
+
         const current = await prisma.block.findUnique({ where: { id } });
+        if (!current) {
+            return res.status(404).json({ error: 'Блок не найден или уже удалён' });
+        }
         if (hasVersionConflict(current, updatedAt)) {
             return res.status(409).json({
                 error: 'Конфликт: другой администратор уже изменил этот блок.',
@@ -490,7 +507,7 @@ app.put('/api/admin/blocks/:id', requireAdmin, async (req, res) => {
         }
 
         const updated = await prisma.block.update({
-            where: { id: Number(req.params.id) },
+            where: { id },
             data: { title: title.trim() },
         });
         res.json(updated);
@@ -515,9 +532,17 @@ app.post('/api/admin/block-questions', requireAdmin, async (req, res) => {
 // Редактирование вопроса в блоке
 app.put('/api/admin/block-questions/:id', requireAdmin, async (req, res) => {
     try {
+        const id = Number(req.params.id);
         const { text, answer, updatedAt } = req.body;
 
+        if (!text?.trim() || !answer?.trim()) {
+            return res.status(400).json({ error: 'Вопрос и ответ не могут быть пустыми' });
+        }
+
         const current = await prisma.blockQuestion.findUnique({ where: { id } });
+        if (!current) {
+            return res.status(404).json({ error: 'Вопрос не найден или уже удалён' });
+        }
         if (hasVersionConflict(current, updatedAt)) {
             return res.status(409).json({
                 error: 'Конфликт: этот вопрос только что отредактировал другой админ.',
@@ -525,7 +550,7 @@ app.put('/api/admin/block-questions/:id', requireAdmin, async (req, res) => {
         }
 
         const updated = await prisma.blockQuestion.update({
-            where: { id: Number(req.params.id) },
+            where: { id },
             data: { text: text.trim(), answer: answer.trim() },
         });
         res.json(updated);
@@ -552,18 +577,25 @@ app.post('/api/admin/test-sets', requireAdmin, async (req, res) => {
 // Редактирование названия набора тестов (Тест 1, Тест 2...)
 app.put('/api/admin/test-sets/:id', requireAdmin, async (req, res) => {
     try {
+        const id = Number(req.params.id);
         const { title, updatedAt } = req.body;
 
+        if (!title || !title.trim()) {
+            return res.status(400).json({ error: 'Название теста не может быть пустым' });
+        }
+
         const current = await prisma.testSet.findUnique({ where: { id } });
+        if (!current) {
+            return res.status(404).json({ error: 'Тест не найден или уже удалён' });
+        }
         if (hasVersionConflict(current, updatedAt)) {
             return res.status(409).json({
                 error: 'Конфликт: название теста уже было изменено другим админом.',
             });
         }
 
-
         const updated = await prisma.testSet.update({
-            where: { id: Number(req.params.id) },
+            where: { id },
             data: { title: title.trim() },
         });
         res.json(updated);
