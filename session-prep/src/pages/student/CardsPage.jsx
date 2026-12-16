@@ -4,7 +4,7 @@ import RoseBackground from '../../components/RoseBackground';
 import { FiArrowLeft, FiEye, FiRefreshCw, FiCheck, FiLayers } from 'react-icons/fi';
 import { GiRose } from 'react-icons/gi';
 
-export default function CardsPage({ subject, stats, onAddXp }) {
+export default function CardsPage({ subject, stats }) {
   // Собираем все вопросы из всех блоков предмета
   const initialCards = useMemo(() => {
     if (!subject?.blocks) return [];
@@ -51,7 +51,6 @@ export default function CardsPage({ subject, stats, onAddXp }) {
 
   // Убрать карточку из колоды (выучено)
   const handleKnow = () => {
-    onAddXp(5);
     setMasteredCount((prev) => prev + 1);
     setDeck((prev) => prev.slice(1));
     setShowAnswer(false);
@@ -160,7 +159,7 @@ export default function CardsPage({ subject, stats, onAddXp }) {
                 onClick={handleKnow}
                 className="py-3.5 px-5 rounded-2xl bg-primary text-bg-main font-bold text-sm hover:bg-secondary transition cursor-pointer"
               >
-                <span className="inline-flex items-center gap-2"><FiCheck size={16} /> Знаю (+5 XP)</span>
+                <span className="inline-flex items-center gap-2"><FiCheck size={16} /> Знаю</span>
               </button>
             </div>
           </div>
