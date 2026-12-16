@@ -34,6 +34,7 @@ export default function AdminDashboard({ subjects, onRefresh }) {
 
   // --- СОСТОЯНИЯ ДЛЯ АДМИНИСТРАТОРОВ ---
   const [adminsList, setAdminsList] = useState([]);
+  const [newAdminName, setNewAdminName] = useState('');
   const [newAdminEmail, setNewAdminEmail] = useState('');
   const [newAdminPassword, setNewAdminPassword] = useState('');
   const [adminFormMsg, setAdminFormMsg] = useState('');
@@ -227,6 +228,7 @@ export default function AdminDashboard({ subjects, onRefresh }) {
       method: 'POST',
       headers: authHeaders,
       body: JSON.stringify({
+        name: newAdminName.trim(),
         email: newAdminEmail.trim(),
         password: newAdminPassword.trim(),
       }),
@@ -1100,8 +1102,8 @@ export default function AdminDashboard({ subjects, onRefresh }) {
                     <div
                       key={subj.id}
                       className={`rounded-xl border transition ${isSelected
-                          ? 'bg-primary text-bg-main border-primary shadow-sm'
-                          : 'bg-bg-main/60 border-card hover:border-primary/60'
+                        ? 'bg-primary text-bg-main border-primary shadow-sm'
+                        : 'bg-bg-main/60 border-card hover:border-primary/60'
                         }`}
                     >
                       {/* Верх: название предмета + кнопки действий */}
@@ -1975,6 +1977,23 @@ export default function AdminDashboard({ subjects, onRefresh }) {
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div>
+                <label className="block text-sm font-medium opacity-80 mb-1.5">Имя</label>
+                <div className="relative">
+                  <FiUser
+                    className="absolute left-3.5 top-1/2 -translate-y-1/2 text-primary/80 pointer-events-none"
+                    size={18}
+                  />
+                  <input
+                    type="text"
+                    required
+                    value={newAdminName}
+                    onChange={(e) => setNewAdminName(e.target.value)}
+                    placeholder="Имя администратора"
+                    className="w-full pl-11 pr-4 py-3 text-sm rounded-xl bg-bg-main/80 border border-card outline-none transition placeholder:opacity-40 focus:border-primary focus:ring-2 focus:ring-primary/25"
+                  />
+                </div>
+              </div>
+              <div>
                 <label className="block text-sm font-medium opacity-80 mb-1.5">Email</label>
                 <div className="relative">
                   <FiMail
@@ -2056,6 +2075,11 @@ export default function AdminDashboard({ subjects, onRefresh }) {
                       <div className="min-w-0">
                         <div className="font-bold text-sm flex flex-wrap items-center gap-2">
                           <span className="truncate">{adm.email}</span>
+                          {adm.isSuper && (
+                            <span className="text-[10px] px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-300 border border-amber-500/40">
+                              Главный админ
+                            </span>
+                          )}
                           {isMe && (
                             <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-primary/20 text-primary border border-primary/40">
                               Это вы

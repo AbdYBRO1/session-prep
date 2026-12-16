@@ -143,7 +143,7 @@ app.post('/api/admin/login', async (req, res) => {
         }
 
         const token = jwt.sign(
-            { id: admin.id, email: admin.email, role: 'ADMIN', isSuper: admin.isSuper },
+            { id: admin.id, email: admin.email, name: admin.name, role: 'ADMIN', isSuper: admin.isSuper },
             JWT_SECRET,
             { expiresIn: '7d' }
         );
@@ -151,7 +151,7 @@ app.post('/api/admin/login', async (req, res) => {
         res.json({
             success: true,
             token,
-            admin: { id: admin.id, email: admin.email, isSuper: admin.isSuper },
+            admin: { id: admin.id, email: admin.email, name: admin.name, isSuper: admin.isSuper },
         });
 
     } catch (err) {
@@ -165,7 +165,7 @@ app.post('/api/admin/login', async (req, res) => {
 app.get('/api/admin/admins', requireAdmin, async (req, res) => {
     try {
         const admins = await prisma.admin.findMany({
-            select: { id: true, email: true },
+            select: { id: true, email: true, name: true, isSuper: true },
             orderBy: { id: 'asc' },
         });
         res.json(admins);
@@ -178,7 +178,7 @@ app.get('/api/admin/admins', requireAdmin, async (req, res) => {
 app.post('/api/admin/admins', requireAdmin, async (req, res) => {
     try {
         const { email, password } = req.body;
-        if (!email?.trim() || !password || password.trim().length < 4) {
+        if (!email?.trim() || !name?.trim() || !password || password.trim().length < 4) {
             return res
                 .status(400)
                 .json({ error: 'Укажите корректный email и пароль (минимум 4 символа)' });
@@ -188,9 +188,10 @@ app.post('/api/admin/admins', requireAdmin, async (req, res) => {
         const created = await prisma.admin.create({
             data: {
                 email: email.trim(),
+                name: name.trim(),
                 passwordHash,
             },
-            select: { id: true, email: true },
+            select: { id: true, email: true, name: true, isSuper: true },
         });
 
         res.json(created);
@@ -817,8 +818,11 @@ app.post('/api/admin/messages', requireAdmin, async (req, res) => {
         if (!text || !text.trim()) {
             return res.status(400).json({ error: 'Пустое сообщение' });
         }
-
         const admin = await prisma.admin.findFirst();
+
+        const adminName = req.admin.name || req.admin.email;
+        const roleBadge = req.admin.isSuper ? ' • Главный админ' : '';
+        const senderLabel = `${adminName}${roleBadge}`;
         // Для общего чата привязываем к первому студенту технически (т.к. studentId обязателен в схеме),
         // либо к переданному studentId в личке
         let targetStudentId = Number(studentId);
@@ -835,7 +839,7 @@ app.post('/api/admin/messages', requireAdmin, async (req, res) => {
                 text: text.trim(),
                 channel,
                 senderRole: 'ADMIN',
-                senderName: admin?.name || 'Администратор',
+                senderName: senderLabel,
                 studentId: targetStudentId,
             },
         });
