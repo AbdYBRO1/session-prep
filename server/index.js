@@ -4,7 +4,7 @@ import { PrismaClient } from '@prisma/client';
 import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
 import { JWT_SECRET, requireAdmin, requireStudent } from './middleware/auth.js';
-
+import rateLimit from 'express-rate-limit';
 
 const PORT = process.env.PORT || 3000;
 
@@ -12,8 +12,38 @@ const PORT = process.env.PORT || 3000;
 const app = express();
 const prisma = new PrismaClient();
 
+
+app.set('trust proxy', 1);
 app.use(cors());
 app.use(express.json());
+
+// Защита входа от перебора паролей (считаются только неудачные попытки)
+const makeLoginLimiter = (limit) => rateLimit({
+    windowMs: 5 * 60 * 1000,
+    limit,
+    skipSuccessfulRequests: true,
+    standardHeaders: 'draft-7',
+    legacyHeaders: false,
+    message: {
+        success: false,
+        error: 'Слишком много неудачных попыток. Попробуйте через 5 минут.',
+        message: 'Слишком много неудачных попыток. Попробуйте через 5 минут.',
+    },
+});
+
+app.use('/api/student/login', makeLoginLimiter(30));
+app.use('/api/admin/login', makeLoginLimiter(5));
+
+
+// Лимит проверок ответа через ИИ (на каждого студента)
+const aiLimiter = rateLimit({
+    windowMs: 5 * 60 * 1000,
+    limit: 20,
+    keyGenerator: (req) => `student-${req.student.id}`,
+    standardHeaders: 'draft-7',
+    legacyHeaders: false,
+    message: { error: 'Слишком много проверок. Подождите немного.' },
+});
 
 
 // Вспомогательная функция расчёта ударного режима (Streak)
@@ -1312,12 +1342,16 @@ app.post('/api/admin/import-json', requireAdmin, async (req, res) => {
 
 
 // Проверка ответа студента на вопрос из блока с помощью Gemini AI
-app.post('/api/student/check-answer', requireStudent, async (req, res) => {
+app.post('/api/student/check-answer', requireStudent, aiLimiter, async (req, res) => {
     try {
         const { questionText, correctAnswer, userAnswer } = req.body;
 
         if (!userAnswer || !userAnswer.trim()) {
             return res.status(400).json({ error: 'Напишите ваш ответ перед проверкой.' });
+        }
+
+        if (userAnswer.length > 2000) {
+            return res.status(400).json({ error: 'Ответ слишком длинный (максимум 2000 символов).' });
         }
 
         const apiKey = process.env.GEMINI_API_KEY;
