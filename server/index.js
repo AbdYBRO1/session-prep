@@ -246,7 +246,7 @@ app.delete('/api/admin/admins/:id', requireAdmin, async (req, res) => {
 
         await prisma.admin.delete({ where: { id: targetId } });
         res.json({ success: true });
-    } catch {
+    } catch (err) {
         if (err.code === 'P2025') {
             return res.status(404).json({ error: 'Администратор уже удалён' });
         }
@@ -308,12 +308,15 @@ app.get('/api/student/me', requireStudent, async (req, res) => {
 });
 
 app.post('/api/student/xp', requireStudent, async (req, res) => {
-    const { amount } = req.body;
+    const amount = Number(req.body.amount);
+    if (!Number.isInteger(amount) || amount < 1 || amount > 20) {
+        return res.status(400).json({ error: 'Некорректное количество XP' });
+    }
     const student = await prisma.student.findUnique({ where: { id: req.student.id } });
     if (!student) return res.status(404).json({ error: 'Студент не найден' });
 
     const syncedStudent = await calculateNewStreak(student);
-    const newXp = syncedStudent.xp + Number(amount);
+    const newXp = syncedStudent.xp + amount;
     const newLevel = Math.floor(newXp / 100) + 1;
 
     const updated = await prisma.student.update({
@@ -329,14 +332,19 @@ app.post('/api/student/xp', requireStudent, async (req, res) => {
 
 // Сохранение результата пройденного теста
 app.post('/api/student/test-results', requireStudent, async (req, res) => {
-    const { subjectId, correctCount, wrongCount } = req.body;
-
+    const subjectId = Number(req.body.subjectId);
+    const correctCount = Number(req.body.correctCount);
+    const wrongCount = Number(req.body.wrongCount);
+    const valid = [subjectId, correctCount, wrongCount].every(Number.isInteger);
+    if (!valid || correctCount < 0 || wrongCount < 0 || correctCount + wrongCount > 500) {
+        return res.status(400).json({ error: 'Некорректный результат теста' });
+    }
     const result = await prisma.testResult.create({
         data: {
             studentId: req.student.id,
-            subjectId: Number(subjectId),
-            correctCount: Number(correctCount),
-            wrongCount: Number(wrongCount),
+            subjectId: subjectId,
+            correctCount: correctCount,
+            wrongCount: wrongCount,
         },
         include: { subject: { select: { title: true } } },
     });

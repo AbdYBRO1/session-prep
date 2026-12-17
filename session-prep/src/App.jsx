@@ -86,6 +86,8 @@ function App() {
         },
         body: JSON.stringify({ amount }),
       });
+      
+      if (!res.ok) return;
       const updated = await res.json();
       setStudentProfile((prev) => ({
         ...prev,

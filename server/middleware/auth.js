@@ -2,7 +2,7 @@ import jwt from 'jsonwebtoken';
 
 // Секретный ключ для подписи токенов (в реальном проекте выносится в .env)
 export const JWT_SECRET = process.env.JWT_SECRET;
-
+if (!JWT_SECRET) throw new Error('JWT_SECRET не задан');
 // Охранник для маршрутов Админа
 export function requireAdmin(req, res, next) {
   const authHeader = req.headers.authorization;
