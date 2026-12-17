@@ -10,3 +10,5 @@ server/prisma/*.db-journal
 
 prisma/*.db
 prisma/*.db-journal
+seed.js
+seed.json
