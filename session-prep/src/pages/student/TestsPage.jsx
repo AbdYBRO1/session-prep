@@ -5,7 +5,7 @@ import RoseBackground from '../../components/RoseBackground';
 import { FiArrowLeft, FiArrowRight, FiCheck } from 'react-icons/fi';
 import { HiOutlineLightBulb } from 'react-icons/hi';
 import { GiRose } from 'react-icons/gi';
-
+import MarkdownRenderer from '../../components/MarkdownRenderer';
 const API_URL = `${API_BASE_URL}/api`;
 
 export default function TestsPage({ subject, stats, onAddXp, onSaveTestResult, token }) {
@@ -240,7 +240,7 @@ export default function TestsPage({ subject, stats, onAddXp, onSaveTestResult, t
             </div>
 
             <h2 className="text-lg font-bold mb-6 leading-snug">
-              {currentQuestion.text}
+              <MarkdownRenderer content={currentQuestion.text} />
             </h2>
 
             <div className="space-y-3 mb-6">
@@ -269,16 +269,16 @@ export default function TestsPage({ subject, stats, onAddXp, onSaveTestResult, t
                     <span className="w-5 h-5 rounded-md border border-current flex items-center justify-center text-xs shrink-0">
                       {isSelected ? <FiCheck size={12} /> : null}
                     </span>
-                    <span className="text-sm font-medium">{opt.text}</span>
+                    <span className="text-sm font-medium"><MarkdownRenderer content={opt.text} /></span>
                   </button>
                 );
               })}
             </div>
 
-            {isChecked && !isCurrentCorrect && explanation && (
+            {isChecked && explanation && (
               <div className="p-4 rounded-2xl bg-amber-950/40 border border-amber-500/40 text-xs leading-relaxed mb-6">
                 <strong className="text-amber-300 block mb-1"><span className="inline-flex items-center gap-1.5"><HiOutlineLightBulb size={15} /> Объяснение:</span></strong>
-                {explanation}
+                <MarkdownRenderer content={explanation} />
               </div>
             )}
 

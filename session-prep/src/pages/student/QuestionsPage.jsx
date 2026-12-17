@@ -3,7 +3,7 @@ import { Link } from 'react-router-dom';
 import { API_BASE_URL } from '../../config';
 import RoseBackground from '../../components/RoseBackground';
 import { FiArrowLeft, FiBookOpen, FiShuffle, FiRefreshCw, FiChevronDown, FiChevronUp } from 'react-icons/fi';
-
+import MarkdownRenderer from '../../components/MarkdownRenderer';
 const API_URL = `${API_BASE_URL}/api`;
 
 export default function QuestionsPage({ subject, stats, onAddXp, token }) {
@@ -46,7 +46,6 @@ export default function QuestionsPage({ subject, stats, onAddXp, token }) {
   const toggleAnswer = (qId) => {
     setOpenAnswers((prev) => {
       const nextState = !prev[qId];
-      if (nextState) onAddXp(2);
       return { ...prev, [qId]: nextState };
     });
   };
@@ -180,8 +179,9 @@ export default function QuestionsPage({ subject, stats, onAddXp, token }) {
                           onClick={() => toggleAnswer(q.id)}
                           className="w-full text-left p-4 flex items-center justify-between gap-4 hover:bg-card/30 transition cursor-pointer"
                         >
-                          <span className="font-semibold text-sm">
-                            {idx + 1}. {q.text}
+                          <span className="font-semibold text-sm flex items-start gap-1.5">
+                            <span>{idx + 1}.</span>
+                            <MarkdownRenderer content={q.text} />
                           </span>
                           <span className="text-xs font-bold text-primary shrink-0">
                             {isOpen ? (
@@ -197,7 +197,7 @@ export default function QuestionsPage({ subject, stats, onAddXp, token }) {
                         </button>
                         {isOpen && (
                           <div className="px-4 pb-4 pt-2 text-sm opacity-90 border-t border-card/50 bg-card/10 leading-relaxed">
-                            {q.answer}
+                            <MarkdownRenderer content={q.answer} />
                           </div>
                         )}
                       </div>
@@ -236,7 +236,7 @@ export default function QuestionsPage({ subject, stats, onAddXp, token }) {
                     {item.blockTitle}
                   </span>
                   <h3 className="font-bold text-base mt-3 mb-4">
-                    Вопрос {idx + 1}: {item.text}
+                    Вопрос {idx + 1}: <MarkdownRenderer content={item.text} />
                   </h3>
 
                   <div className="mt-4 space-y-3">
@@ -279,10 +279,10 @@ export default function QuestionsPage({ subject, stats, onAddXp, token }) {
                   {currentAiResult && (
                     <div
                       className={`mt-4 p-4 rounded-2xl border text-sm space-y-3 ${currentAiResult.status === 'correct'
-                          ? 'bg-emerald-950/40 border-emerald-500/40 text-emerald-200'
-                          : currentAiResult.status === 'partial'
-                            ? 'bg-amber-950/40 border-amber-500/40 text-amber-200'
-                            : 'bg-rose-950/40 border-rose-500/40 text-rose-200'
+                        ? 'bg-emerald-950/40 border-emerald-500/40 text-emerald-200'
+                        : currentAiResult.status === 'partial'
+                          ? 'bg-amber-950/40 border-amber-500/40 text-amber-200'
+                          : 'bg-rose-950/40 border-rose-500/40 text-rose-200'
                         }`}
                     >
                       <div className="space-y-1.5">
@@ -309,7 +309,7 @@ export default function QuestionsPage({ subject, stats, onAddXp, token }) {
                   {isOpen && (
                     <div className="mt-4 p-4 rounded-xl bg-bg-main border border-card text-sm leading-relaxed">
                       <div className="text-xs font-bold uppercase opacity-60 mb-1">Эталонный ответ:</div>
-                      {item.answer}
+                      <MarkdownRenderer content={item.answer} />
                     </div>
                   )}
                 </div>

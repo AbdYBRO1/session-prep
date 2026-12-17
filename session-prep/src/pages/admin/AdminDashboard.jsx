@@ -8,6 +8,7 @@ import { MdEmail, MdAdminPanelSettings } from "react-icons/md";
 import { FiShield, FiUserPlus, FiMail, FiKey, FiInfo, FiUser } from "react-icons/fi";
 
 import { API_BASE_URL } from '../../config';
+import MarkdownRenderer from '../../components/MarkdownRenderer';
 const API_ADMIN = `${API_BASE_URL}/api/admin`;
 
 
@@ -1506,9 +1507,10 @@ export default function AdminDashboard({ subjects, onRefresh }) {
                                 >
                                   <div>
                                     <p className="font-semibold text-sm">
-                                      {idx + 1}. {q.text}
+                                      {idx + 1}. 
+                                      <MarkdownRenderer content={q.text} />
                                     </p>
-                                    <p className="text-xs opacity-75 mt-1">{q.answer}</p>
+                                    <p className="text-xs opacity-75 mt-1"><MarkdownRenderer content={q.answer} /></p>
                                   </div>
                                   <div className="flex items-center gap-2 shrink-0">
                                     <button
@@ -1851,7 +1853,9 @@ export default function AdminDashboard({ subjects, onRefresh }) {
                                         {t.isMultiple ? 'Несколько ответов' : 'Один ответ'}
                                       </span>
                                       <p className="font-bold text-sm mt-1.5">
-                                        {idx + 1}. {t.text}
+                                        {idx + 1}.
+                                        <MarkdownRenderer content={t.text} />
+                                        {/* {idx + 1}. {t.text} */}
                                       </p>
                                       <p className="text-xs text-emerald-400 mt-1">
                                         Верно:{' '}

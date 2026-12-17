@@ -3,7 +3,7 @@ import { Link } from 'react-router-dom';
 import RoseBackground from '../../components/RoseBackground';
 import { FiArrowLeft, FiEye, FiRefreshCw, FiCheck, FiLayers } from 'react-icons/fi';
 import { GiRose } from 'react-icons/gi';
-
+import MarkdownRenderer from '../../components/MarkdownRenderer';
 export default function CardsPage({ subject, stats }) {
   // Собираем все вопросы из всех блоков предмета
   const initialCards = useMemo(() => {
@@ -126,14 +126,16 @@ export default function CardsPage({ subject, stats }) {
                 </div>
 
                 <h2 className="text-xl sm:text-2xl font-bold leading-snug">
-                  {currentCard.text}
+                  {/* {currentCard.text} */}
+                  <MarkdownRenderer content={currentCard.text} />
                 </h2>
               </div>
 
               {showAnswer ? (
                 <div className="mt-6 p-5 rounded-2xl bg-bg-main border border-primary/50 text-sm leading-relaxed">
                   <div className="text-xs font-bold text-primary mb-1">Ответ:</div>
-                  {currentCard.answer}
+                  {/* {currentCard.answer} */}
+                  <MarkdownRenderer content={currentCard.answer} />
                 </div>
               ) : (
                 <div className="mt-8 text-center">
