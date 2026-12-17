@@ -1507,7 +1507,7 @@ export default function AdminDashboard({ subjects, onRefresh }) {
                                 >
                                   <div>
                                     <p className="font-semibold text-sm">
-                                      {idx + 1}. 
+                                      {idx + 1}.
                                       <MarkdownRenderer content={q.text} />
                                     </p>
                                     <p className="text-xs opacity-75 mt-1"><MarkdownRenderer content={q.answer} /></p>
@@ -1855,14 +1855,17 @@ export default function AdminDashboard({ subjects, onRefresh }) {
                                       <p className="font-bold text-sm mt-1.5">
                                         {idx + 1}.
                                         <MarkdownRenderer content={t.text} />
-                                        {/* {idx + 1}. {t.text} */}
                                       </p>
                                       <p className="text-xs text-emerald-400 mt-1">
                                         Верно:{' '}
                                         {t.options
                                           .filter((o) => o.isCorrect)
-                                          .map((o) => o.text)
-                                          .join(', ')}
+                                          .map((o, index) => (
+                                            <span key={index}>
+                                              <MarkdownRenderer content={o.text} />
+                                              {index < t.options.filter((o) => o.isCorrect).length - 1 && ', '}
+                                            </span>
+                                          ))}
                                       </p>
                                     </div>
 

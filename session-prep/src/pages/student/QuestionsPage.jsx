@@ -102,7 +102,7 @@ export default function QuestionsPage({ subject, stats, onAddXp, token }) {
         setAiResults((prev) => ({ ...prev, [item.id]: data }));
         if (data.status === 'correct' && !rewardedIds[item.id]) {
           setRewardedIds((prev) => ({ ...prev, [item.id]: true }));
-          onAddXp(5);
+          onAddXp(25);
         }
       } else {
         alert(data.error || 'Ошибка проверки ИИ');
