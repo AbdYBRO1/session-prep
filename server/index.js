@@ -5,7 +5,9 @@ import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
 import { JWT_SECRET, requireAdmin, requireStudent } from './middleware/auth.js';
 import rateLimit from 'express-rate-limit';
+import { hideTestAnswers, gradeAnswer } from './utils/tests.js';
 
+import { getOnlineIds } from './utils/presence.js';
 const PORT = process.env.PORT || 3000;
 
 
@@ -87,6 +89,17 @@ async function calculateNewStreak(student) {
     });
 }
 
+
+// Сколько дней серии показывать другим: если студент не заходил со вчерашнего дня — серия прервана
+function activeStreak({ streakDays, lastActiveAt }, now = new Date()) {
+    const offsetMs = 5 * 60 * 60 * 1000;
+    const day = (d) => new Date(new Date(d).getTime() + offsetMs).toISOString().slice(0, 10);
+    const last = day(lastActiveAt);
+    const today = day(now);
+    const yesterday = day(new Date(now.getTime() - 24 * 60 * 60 * 1000));
+    return last === today || last === yesterday ? streakDays : 0;
+}
+
 function hasVersionConflict(record, clientUpdatedAt) {
     if (!record || !clientUpdatedAt) return false;
     return new Date(record.updatedAt).getTime() !== new Date(clientUpdatedAt).getTime();
@@ -97,6 +110,16 @@ function canDeleteRecord(record, adminUser) {
     return adminUser.isSuper || record.createdBy === adminUser.email;
 }
 
+
+// Сигнал «я на сайте» (фронтенд шлёт раз в минуту; онлайн отмечает сам requireStudent)
+app.post('/api/student/ping', requireStudent, (req, res) => {
+    res.json({ ok: true });
+});
+
+// Кто сейчас онлайн — только для админов
+app.get('/api/admin/online', requireAdmin, (req, res) => {
+    res.json({ onlineIds: getOnlineIds() });
+});
 
 // ==========================================
 // 1. АВТОРИЗАЦИЯ И РЕГИСТРАЦИЯ СТУДЕНТОВ
@@ -287,19 +310,23 @@ app.delete('/api/admin/admins/:id', requireAdmin, async (req, res) => {
 // ==========================================
 // ОБЩИЕ ДАННЫЕ (Предметы со всеми блоками и тестами)
 // ==========================================
+
+const subjectInclude = {
+    blocks: { include: { questions: true } },
+    testSets: {
+        include: {
+            questions: { include: { options: true } },
+        },
+    },
+
+};
+
+
 app.get('/api/subjects', async (req, res) => {
     try {
-        const subjects = await prisma.subject.findMany({
-            include: {
-                blocks: { include: { questions: true } },
-                testSets: {
-                    include: {
-                        questions: { include: { options: true } },
-                    },
-                },
-            },
-        });
-        res.json(subjects);
+        const subjects = await prisma.subject.findMany({ include: subjectInclude });
+
+        res.json(hideTestAnswers(subjects));
     } catch (err) {
         console.error(err);
         res.status(500).json({ error: 'Ошибка загрузки предметов' });
@@ -385,6 +412,37 @@ app.post('/api/student/test-results', requireStudent, async (req, res) => {
 // ==========================================
 // 5. ЗАЩИЩЁННЫЕ МАРШРУТЫ АДМИНА (requireAdmin)
 // ==========================================
+
+
+// Проверка ответа на тестовый вопрос (правильные ответы хранятся только на сервере)
+app.post('/api/student/tests/check', requireStudent, async (req, res) => {
+    try {
+        const questionId = Number(req.body.questionId);
+        const { optionIds } = req.body;
+        if (
+            !Number.isInteger(questionId) ||
+            !Array.isArray(optionIds) ||
+            optionIds.length === 0 ||
+            optionIds.length > 20 ||
+            !optionIds.every(Number.isInteger)
+        ) {
+            return res.status(400).json({ error: 'Некорректный запрос' });
+        }
+
+        const question = await prisma.testQuestion.findUnique({
+            where: { id: questionId },
+            include: { options: true },
+        });
+        if (!question) return res.status(404).json({ error: 'Вопрос не найден' });
+
+        const { isCorrect, correctOptionIds } = gradeAnswer(question.options, optionIds);
+        res.json({ isCorrect, correctOptionIds, explanation: question.explanation || '' });
+    } catch (err) {
+        console.error('Ошибка проверки теста:', err);
+        res.status(500).json({ error: 'Не удалось проверить ответ' });
+    }
+});
+
 // Список всех студентов и их статистика для админки
 app.get('/api/admin/students', requireAdmin, async (req, res) => {
     const students = await prisma.student.findMany({
@@ -460,7 +518,16 @@ app.delete('/api/admin/students/:id', requireAdmin, async (req, res) => {
     }
 });
 
-
+// Полные данные для админки (с правильными ответами)
+app.get('/api/admin/subjects', requireAdmin, async (req, res) => {
+    try {
+        const subjects = await prisma.subject.findMany({ include: subjectInclude });
+        res.json(subjects);
+    } catch (err) {
+        console.error(err);
+        res.status(500).json({ error: 'Ошибка загрузки предметов' });
+    }
+});
 
 app.post('/api/admin/subjects', requireAdmin, async (req, res) => {
     const { title, description } = req.body;
@@ -801,13 +868,15 @@ app.get('/api/student/leaderboard', requireStudent, async (req, res) => {
                 xp: true,
                 level: true,
                 streakDays: true,
+                lastActiveAt: true,
             },
             orderBy: [{ xp: 'desc' }, { level: 'desc' }, { id: 'asc' }],
         });
 
         // Присваиваем каждому место (1, 2, 3...)
-        const rankedList = allStudents.map((st, index) => ({
+        const rankedList = allStudents.map(({ lastActiveAt, ...st }, index) => ({
             ...st,
+            streakDays: activeStreak({ streakDays: st.streakDays, lastActiveAt }),
             rank: index + 1,
         }));
 

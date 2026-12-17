@@ -1,5 +1,5 @@
 import jwt from 'jsonwebtoken';
-
+import { markSeen } from '../utils/presence';
 // Секретный ключ для подписи токенов (в реальном проекте выносится в .env)
 export const JWT_SECRET = process.env.JWT_SECRET;
 if (!JWT_SECRET) throw new Error('JWT_SECRET не задан');
@@ -37,6 +37,7 @@ export function requireStudent(req, res, next) {
       return res.status(403).json({ error: 'Доступ только для студентов' });
     }
     req.student = decoded;
+    markSeen(decoded.id);
     next();
   } catch {
     return res.status(401).json({ error: 'Недействительный или просроченный токен' });

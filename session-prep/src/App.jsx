@@ -25,7 +25,16 @@ function App() {
 
   const loadSubjects = async () => {
     try {
-      const res = await fetch(`${API_URL}/subjects`);
+      // Если вошёл админ — берём полные данные (с правильными ответами), иначе публичные
+      const adminToken = localStorage.getItem('admin_token');
+      let res = adminToken
+        ? await fetch(`${API_URL}/admin/subjects`, {
+          headers: { Authorization: `Bearer ${adminToken}` },
+        })
+        : null;
+      if (!res || !res.ok) {
+        res = await fetch(`${API_URL}/subjects`);
+      }
       const data = await res.json();
 
       if (res.ok && Array.isArray(data)) {
@@ -86,7 +95,7 @@ function App() {
         },
         body: JSON.stringify({ amount }),
       });
-      
+
       if (!res.ok) return;
       const updated = await res.json();
       setStudentProfile((prev) => ({
@@ -120,6 +129,26 @@ function App() {
       console.error('Ошибка сохранения результата теста:', err);
     }
   };
+
+  // Раз в минуту сообщаем серверу, что студент на сайте (чтобы админ видел «онлайн»)
+  const studentId = studentProfile?.id;
+  useEffect(() => {
+    if (!studentToken || !studentId) return;
+    const ping = () => {
+      if (document.visibilityState !== 'visible') return;
+      fetch(`${API_URL}/student/ping`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${studentToken}` },
+      }).catch(() => { });
+    };
+    ping();
+    const timer = setInterval(ping, 60000);
+    document.addEventListener('visibilitychange', ping);
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener('visibilitychange', ping);
+    };
+  }, [studentToken, studentId]);
 
   if (loading) {
     return (
@@ -196,6 +225,7 @@ function App() {
           path="/tests"
           element={renderStudentRoute(
             <TestsPage
+              token={studentToken}
               subject={selectedSubject}
               stats={stats}
               onAddXp={addXp}

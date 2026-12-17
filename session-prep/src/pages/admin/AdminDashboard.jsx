@@ -46,7 +46,7 @@ export default function AdminDashboard({ subjects, onRefresh }) {
   const [studentsList, setStudentsList] = useState([]);
   const [studentSearch, setStudentSearch] = useState('');
   const [editingStudent, setEditingStudent] = useState(null); // объект редактируемого студента
-
+  const [onlineIds, setOnlineIds] = useState([]);
   // --- СОСТОЯНИЯ ДЛЯ УЧЕБНЫХ МАТЕРИАЛОВ ---
   const [activeSubjectId, setActiveSubjectId] = useState(subjects[0]?.id || null);
   const [activeTab, setActiveTab] = useState('blocks');
@@ -181,6 +181,23 @@ export default function AdminDashboard({ subjects, onRefresh }) {
     }
   };
 
+
+  // Кто сейчас онлайн
+  const loadOnline = async (tokenToUse = adminToken) => {
+    if (!tokenToUse) return;
+    try {
+      const res = await fetch(`${API_ADMIN}/online`, {
+        headers: { Authorization: `Bearer ${tokenToUse}` },
+      });
+      if (res.ok) {
+        const data = await res.json();
+        setOnlineIds(data.onlineIds || []);
+      }
+    } catch (err) {
+      console.error('Ошибка загрузки онлайн-статуса:', err);
+    }
+  };
+
   const loadAdminChats = async (tokenToUse = adminToken) => {
     if (!tokenToUse) return;
     try {
@@ -200,6 +217,13 @@ export default function AdminDashboard({ subjects, onRefresh }) {
     if (adminToken) {
       loadStudents(adminToken);
     }
+  }, [adminToken]);
+
+  useEffect(() => {
+    if (!adminToken) return;
+    loadOnline(adminToken);
+    const timer = setInterval(() => loadOnline(adminToken), 30000);
+    return () => clearInterval(timer);
   }, [adminToken]);
 
   useEffect(() => {
@@ -229,6 +253,7 @@ export default function AdminDashboard({ subjects, onRefresh }) {
         setAdminToken(data.token);
         setAdminInfo(data.admin);
         setAuthError('');
+        await onRefresh();
       } else {
         setAuthError(data.message || 'Неверный email или пароль');
       }
@@ -777,6 +802,24 @@ export default function AdminDashboard({ subjects, onRefresh }) {
       st.email.toLowerCase().includes(studentSearch.toLowerCase())
   );
 
+  // Подсказка под полем импорта: корректен ли вставленный JSON
+  const importCheck = (() => {
+    if (!importJsonText.trim()) return null;
+    try {
+      const parsed = JSON.parse(importJsonText);
+      const count = Array.isArray(parsed?.subjects) ? parsed.subjects.length : 0;
+      return count > 0
+        ? { ok: true, text: `JSON корректен · предметов: ${count}` }
+        : { ok: false, text: 'В JSON нет массива "subjects"' };
+    } catch {
+      return { ok: false, text: 'Ошибка в JSON — проверьте скобки и запятые' };
+    }
+  })();
+
+  const onlineSet = new Set(onlineIds);
+  const onlineStudents = studentsList.filter((st) => onlineSet.has(st.id));
+
+
   return (
     <div className="relative isolate overflow-x-clip min-h-screen bg-bg-main text-text-main pb-16">
       <RoseBackground photoOpacity="opacity-10" petalCount={5} moteCount={3} />
@@ -1017,6 +1060,18 @@ export default function AdminDashboard({ subjects, onRefresh }) {
                 <p className="text-xs opacity-75 mt-1">
                   Отсортировано по опыту (XP). Вы можете редактировать профиль или удалить аккаунт.
                 </p>
+                <p className="text-xs mt-2 flex flex-wrap items-center gap-1.5">
+                  <span className="w-2 h-2 rounded-full bg-emerald-400" />
+                  <span className="font-bold text-emerald-400">
+                    Онлайн сейчас: {onlineStudents.length}
+                  </span>
+                  {onlineStudents.length > 0 && (
+                    <span className="opacity-70">
+                      — {onlineStudents.slice(0, 5).map((s) => s.name).join(', ')}
+                      {onlineStudents.length > 5 ? ` и ещё ${onlineStudents.length - 5}` : ''}
+                    </span>
+                  )}
+                </p>
               </div>
 
               <div className="flex items-center gap-3">
@@ -1060,7 +1115,12 @@ export default function AdminDashboard({ subjects, onRefresh }) {
                           <span className="w-8 h-8 rounded-xl bg-card text-primary font-extrabold text-sm flex items-center justify-center">
                             {getRankBadge(globalRank)}
                           </span>
-                          <h3 className="font-bold text-base">{st.name}</h3>
+                          <h3 className="font-bold text-base inline-flex items-center gap-2">
+                            {onlineSet.has(st.id) && (
+                              <span title="Сейчас онлайн" className="w-2.5 h-2.5 rounded-full bg-emerald-400" />
+                            )}
+                            {st.name}
+                          </h3>
                           <span className="text-xs opacity-60">{st.email}</span>
                           <span className="text-xs px-2.5 py-0.5 rounded-full bg-surface/80 backdrop-blur-sm border border-card">
                             Точность: <strong className="text-emerald-400">{stAccuracy}%</strong> (
@@ -1906,6 +1966,15 @@ export default function AdminDashboard({ subjects, onRefresh }) {
                             <span className="text-xs font-bold opacity-75">
                               {isAdmin ? 'Вы (Админ)' : msg.senderName}
                             </span>
+                            <span className="text-[10px] opacity-50">
+                              {new Date(msg.createdAt).toLocaleString('ru-RU', {
+                                day: '2-digit',
+                                month: '2-digit',
+                                year: '2-digit',
+                                hour: '2-digit',
+                                minute: '2-digit',
+                              })}
+                            </span>
 
                             {!isEditing && (
                               <div className="flex items-center gap-1.5">
@@ -2117,13 +2186,25 @@ export default function AdminDashboard({ subjects, onRefresh }) {
               </div>
 
               <textarea
-                rows={8}
+                rows={12}
                 required
+                spellCheck={false}
                 value={importJsonText}
                 onChange={(e) => setImportJsonText(e.target.value)}
-                placeholder='Вставьте сюда сгенерированный JSON: { "subjects": [ ... ] }'
-                className="w-full p-3.5 rounded-xl bg-bg-main border border-card focus:border-primary outline-none font-mono text-xs"
+                placeholder={'{\n  "subjects": [\n    {\n      "title": "Название предмета",\n      "blocks": [ ... ],\n      "testSets": [ ... ]\n    }\n  ]\n}'}
+                className="w-full min-h-48 max-h-[60vh] resize-y p-4 rounded-2xl bg-bg-main/80 border-2 border-dashed border-card focus:border-solid focus:border-primary focus:bg-bg-main outline-none font-mono text-xs leading-relaxed text-text-main placeholder:text-text-main/30 transition"
               />
+
+              <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                {importCheck ? (
+                  <span className={importCheck.ok ? 'text-emerald-400' : 'text-rose-300'}>
+                    {importCheck.ok ? '✓' : '✕'} {importCheck.text}
+                  </span>
+                ) : (
+                  <span className="opacity-50">Вставьте JSON целиком</span>
+                )}
+                <span className="opacity-50">{importJsonText.length} симв.</span>
+              </div>
 
               {importStatus && <p className="text-xs font-semibold">{importStatus}</p>}
 

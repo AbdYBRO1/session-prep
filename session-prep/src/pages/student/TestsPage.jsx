@@ -1,11 +1,14 @@
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
+import { API_BASE_URL } from '../../config';
 import RoseBackground from '../../components/RoseBackground';
 import { FiArrowLeft, FiArrowRight, FiCheck } from 'react-icons/fi';
 import { HiOutlineLightBulb } from 'react-icons/hi';
 import { GiRose } from 'react-icons/gi';
 
-export default function TestsPage({ subject, stats, onAddXp, onSaveTestResult }) {
+const API_URL = `${API_BASE_URL}/api`;
+
+export default function TestsPage({ subject, stats, onAddXp, onSaveTestResult, token }) {
   const testSets = subject?.testSets || [];
   const [selectedTestSet, setSelectedTestSet] = useState(null);
 
@@ -13,6 +16,10 @@ export default function TestsPage({ subject, stats, onAddXp, onSaveTestResult })
   const [selectedOptionIds, setSelectedOptionIds] = useState([]);
   const [isChecked, setIsChecked] = useState(false);
   const [isCurrentCorrect, setIsCurrentCorrect] = useState(false);
+  const [correctOptionIds, setCorrectOptionIds] = useState([]);
+  const [explanation, setExplanation] = useState('');
+  const [isChecking, setIsChecking] = useState(false);
+  const [checkError, setCheckError] = useState('');
   const [correctCount, setCorrectCount] = useState(0);
   const [wrongCount, setWrongCount] = useState(0);
 
@@ -22,6 +29,9 @@ export default function TestsPage({ subject, stats, onAddXp, onSaveTestResult })
     setSelectedOptionIds([]);
     setIsChecked(false);
     setIsCurrentCorrect(false);
+    setCorrectOptionIds([]);
+    setExplanation('');
+    setCheckError('');
     setCorrectCount(0);
     setWrongCount(0);
   };
@@ -30,7 +40,7 @@ export default function TestsPage({ subject, stats, onAddXp, onSaveTestResult })
   if (!selectedTestSet) {
     return (
       <div className="relative isolate min-h-screen bg-bg-main text-text-main pb-16">
-<RoseBackground photoOpacity="opacity-15" petalCount={7} moteCount={4} />
+        <RoseBackground photoOpacity="opacity-15" petalCount={7} moteCount={4} />
         <header className="bg-surface/80 backdrop-blur-sm border-b border-card sticky top-0 z-10">
           <div className="max-w-4xl mx-auto px-6 py-4 flex items-center justify-between gap-4">
             <Link
@@ -101,25 +111,46 @@ export default function TestsPage({ subject, stats, onAddXp, onSaveTestResult })
     }
   };
 
-  const handleCheckAnswer = () => {
-    if (selectedOptionIds.length === 0) return;
+  // Правильные ответы хранятся на сервере — спрашиваем у него
+  const handleCheckAnswer = async () => {
+    if (selectedOptionIds.length === 0 || isChecking) return;
 
-    const correctOptionIds = currentQuestion.options
-      .filter((o) => o.isCorrect)
-      .map((o) => o.id);
+    setIsChecking(true);
+    setCheckError('');
+    try {
+      const res = await fetch(`${API_URL}/student/tests/check`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({
+          questionId: currentQuestion.id,
+          optionIds: selectedOptionIds,
+        }),
+      });
+      const data = await res.json();
 
-    const isExactMatch =
-      selectedOptionIds.length === correctOptionIds.length &&
-      selectedOptionIds.every((id) => correctOptionIds.includes(id));
+      if (!res.ok) {
+        setCheckError(data.error || 'Не удалось проверить ответ. Попробуйте ещё раз.');
+        return;
+      }
 
-    setIsCurrentCorrect(isExactMatch);
-    setIsChecked(true);
+      setCorrectOptionIds(data.correctOptionIds);
+      setExplanation(data.explanation || '');
+      setIsCurrentCorrect(data.isCorrect);
+      setIsChecked(true);
 
-    if (isExactMatch) {
-      setCorrectCount((c) => c + 1);
-      onAddXp(15);
-    } else {
-      setWrongCount((w) => w + 1);
+      if (data.isCorrect) {
+        setCorrectCount((c) => c + 1);
+        onAddXp(15);
+      } else {
+        setWrongCount((w) => w + 1);
+      }
+    } catch {
+      setCheckError('Сервер не отвечает. Проверьте подключение.');
+    } finally {
+      setIsChecking(false);
     }
   };
 
@@ -131,12 +162,15 @@ export default function TestsPage({ subject, stats, onAddXp, onSaveTestResult })
     setSelectedOptionIds([]);
     setIsChecked(false);
     setIsCurrentCorrect(false);
+    setCorrectOptionIds([]);
+    setExplanation('');
+    setCheckError('');
     setCurrentIndex(nextIndex);
   };
 
   return (
     <div className="relative isolate min-h-screen bg-bg-main text-text-main pb-16">
-<RoseBackground photoOpacity="opacity-15" petalCount={7} moteCount={4} />
+      <RoseBackground photoOpacity="opacity-15" petalCount={7} moteCount={4} />
       <header className="bg-surface/80 backdrop-blur-sm border-b border-card sticky top-0 z-10">
         <div className="max-w-3xl mx-auto px-6 py-4 flex items-center justify-between gap-4">
           <button
@@ -216,10 +250,10 @@ export default function TestsPage({ subject, stats, onAddXp, onSaveTestResult })
                   'bg-bg-main/70 border-card hover:border-primary/60';
 
                 if (isChecked) {
-                  if (opt.isCorrect) {
+                  if (correctOptionIds.includes(opt.id)) {
                     cardStyle =
                       'bg-emerald-950/60 border-emerald-500 text-emerald-200';
-                  } else if (isSelected && !opt.isCorrect) {
+                  } else if (isSelected) {
                     cardStyle = 'bg-rose-950/60 border-rose-500 text-rose-200';
                   }
                 } else if (isSelected) {
@@ -241,21 +275,25 @@ export default function TestsPage({ subject, stats, onAddXp, onSaveTestResult })
               })}
             </div>
 
-            {isChecked && !isCurrentCorrect && currentQuestion.explanation && (
+            {isChecked && !isCurrentCorrect && explanation && (
               <div className="p-4 rounded-2xl bg-amber-950/40 border border-amber-500/40 text-xs leading-relaxed mb-6">
                 <strong className="text-amber-300 block mb-1"><span className="inline-flex items-center gap-1.5"><HiOutlineLightBulb size={15} /> Объяснение:</span></strong>
-                {currentQuestion.explanation}
+                {explanation}
               </div>
+            )}
+
+            {checkError && (
+              <p className="text-xs text-rose-300 mb-3 text-right">{checkError}</p>
             )}
 
             <div className="flex justify-end">
               {!isChecked ? (
                 <button
                   onClick={handleCheckAnswer}
-                  disabled={selectedOptionIds.length === 0}
+                  disabled={selectedOptionIds.length === 0 || isChecking}
                   className="px-6 py-3 rounded-xl bg-primary text-bg-main font-bold text-sm hover:bg-secondary transition cursor-pointer disabled:opacity-50"
                 >
-                  Проверить ответ
+                  {isChecking ? 'Проверяем…' : 'Проверить ответ'}
                 </button>
               ) : (
                 <button
