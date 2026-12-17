@@ -1,5 +1,5 @@
 import jwt from 'jsonwebtoken';
-import { markSeen } from '../utils/presence';
+import { markSeen } from '../utils/presence.js';
 // Секретный ключ для подписи токенов (в реальном проекте выносится в .env)
 export const JWT_SECRET = process.env.JWT_SECRET;
 if (!JWT_SECRET) throw new Error('JWT_SECRET не задан');
