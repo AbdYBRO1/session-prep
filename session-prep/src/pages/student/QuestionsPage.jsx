@@ -267,12 +267,16 @@ export default function QuestionsPage({ subject, stats, onAddXp, token }) {
                         className="rounded-2xl bg-bg-main/70 border border-card overflow-hidden"
                       >
                         <div className="w-full p-4 flex flex-wrap items-center justify-between gap-3">
-                          <span className="font-semibold text-sm flex items-start gap-1.5 min-w-0 flex-1">
-                            <span>{idx + 1}.</span>
-                            <MarkdownRenderer content={q.text} />
-                          </span>
+                          <div className="flex items-start gap-2.5 min-w-0">
+                            <span className="shrink-0 w-7 h-7 rounded-lg bg-card text-primary text-xs font-extrabold flex items-center justify-center">
+                              {idx + 1}
+                            </span>
+                            <div className="min-w-0 flex-1 text-sm sm:text-base leading-relaxed">
+                              <MarkdownRenderer content={q.text} />
+                            </div>
+                          </div>
 
-                          <div className="flex items-center gap-2 shrink-0">
+                          <div className="flex flex-wrap items-center justify-end gap-2 pt-3 border-t border-card/60">
                             <button
                               type="button"
                               onClick={() => handleToggleSimpleExplanation(q)}
