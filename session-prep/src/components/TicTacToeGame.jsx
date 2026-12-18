@@ -271,6 +271,13 @@ export default function TicTacToeGame({ token, studentProfile, onRefreshProfile,
                             </button>
                         );
                     })}
+
+                </div>
+
+                <button
+                    onClick={handleLeaveGame}
+                    className="w-full py-3 rounded-xl bg-card hover:bg-primary hover:text-bg-main text-sm font-bold transition cursor-pointer inline-flex items-center justify-center gap-2"
+                >
                     {isFinished ? (
                         <button
                             onClick={handleLeaveGame}
@@ -288,14 +295,6 @@ export default function TicTacToeGame({ token, studentProfile, onRefreshProfile,
                             Сдаться (соперник получит +25 XP)
                         </button>
                     )}
-                </div>
-
-                <button
-                    onClick={handleLeaveGame}
-                    className="w-full py-3 rounded-xl bg-card hover:bg-primary hover:text-bg-main text-sm font-bold transition cursor-pointer inline-flex items-center justify-center gap-2"
-                >
-                    {isFinished ? <FiArrowLeft size={16} /> : <FiLogOut size={16} />}
-                    {isFinished ? 'Вернуться в лобби' : 'Завершить и выйти в лобби'}
                 </button>
             </div>
         );
