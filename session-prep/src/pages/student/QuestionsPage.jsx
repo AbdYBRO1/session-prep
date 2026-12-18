@@ -17,6 +17,9 @@ export default function QuestionsPage({ subject, stats, onAddXp, token }) {
   const [checkingAiIds, setCheckingAiIds] = useState({});
   const [rewardedIds, setRewardedIds] = useState({});
 
+  const [simpleExplanations, setSimpleExplanations] = useState({});
+  const [activePrepTab, setActivePrepTab] = useState({});
+  const [explainingIds, setExplainingIds] = useState({});
 
   const blocks = subject?.blocks || [];
   const hasQuestions = blocks.some((b) => b.questions && b.questions.length > 0);
@@ -43,11 +46,60 @@ export default function QuestionsPage({ subject, stats, onAddXp, token }) {
     );
   }
 
-  const toggleAnswer = (qId) => {
-    setOpenAnswers((prev) => {
-      const nextState = !prev[qId];
-      return { ...prev, [qId]: nextState };
+  // Кнопка «Ответ»
+  const handleTogglePrepAnswer = (qId) => {
+    setActivePrepTab((prev) => {
+      const next = prev[qId] === 'answer' ? null : 'answer';
+      return { ...prev, [qId]: next };
     });
+  };
+
+  // Кнопка «Объясни проще»
+  const handleToggleSimpleExplanation = async (q) => {
+    const isAlreadyOpen = activePrepTab[q.id] === 'ai';
+
+    // Если блок ИИ уже открыт — просто скрываем его
+    if (isAlreadyOpen) {
+      setActivePrepTab((prev) => ({ ...prev, [q.id]: null }));
+      return;
+    }
+
+    // Переключаем вид на блок ИИ (эталонный ответ автоматически скроется)
+    setActivePrepTab((prev) => ({ ...prev, [q.id]: 'ai' }));
+
+    // Если объяснение уже есть в памяти или пришло из базы — НЕ делаем запрос
+    if (simpleExplanations[q.id] || q.simpleExplanation) return;
+
+    const authToken = token || localStorage.getItem('student_token');
+    setExplainingIds((prev) => ({ ...prev, [q.id]: true }));
+
+    try {
+      const res = await fetch(`${API_URL}/student/explain-simple`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${authToken}`,
+        },
+        body: JSON.stringify({
+          questionId: q.id,
+          questionText: q.text,
+          answerText: q.answer,
+        }),
+      });
+
+      const data = await res.json();
+      if (res.ok) {
+        setSimpleExplanations((prev) => ({ ...prev, [q.id]: data.explanation }));
+      } else {
+        alert(data.error || 'Не удалось получить объяснение.');
+        setActivePrepTab((prev) => ({ ...prev, [q.id]: null }));
+      }
+    } catch {
+      alert('Ошибка соединения с сервером.');
+      setActivePrepTab((prev) => ({ ...prev, [q.id]: null }));
+    } finally {
+      setExplainingIds((prev) => ({ ...prev, [q.id]: false }));
+    }
   };
 
   const generateTicket = () => {
@@ -66,13 +118,10 @@ export default function QuestionsPage({ subject, stats, onAddXp, token }) {
     setCheckingAiIds({});
     setRewardedIds({});
     setOpenAnswers({});
-    onAddXp(5);
   };
 
   const handleRetryQuestion = (itemId) => {
     setAiResults((prev) => ({ ...prev, [itemId]: null }));
-    // Если хотите, чтобы при повторной попытке текст полностью очищался, раскомментируйте строку ниже:
-    setUserAnswers((prev) => ({ ...prev, [itemId]: '' }));
   };
 
   const handleCheckWithAi = async (item) => {
@@ -111,6 +160,45 @@ export default function QuestionsPage({ subject, stats, onAddXp, token }) {
       alert('Ошибка соединения с сервером.');
     } finally {
       setCheckingAiIds((prev) => ({ ...prev, [item.id]: false }));
+    }
+  };
+
+
+  const handleExplainSimple = async (e, q) => {
+    e.stopPropagation(); // чтобы не сворачивалась карточка при клике по кнопке
+
+    // Если ответ ещё закрыт — сразу откроем его
+    setOpenAnswers((prev) => ({ ...prev, [q.id]: true }));
+
+    // Если объяснение для этого вопроса уже загружено — повторно не тратим запрос к ИИ
+    if (simpleExplanations[q.id]) return;
+
+    const authToken = token || localStorage.getItem('student_token');
+    setExplainingIds((prev) => ({ ...prev, [q.id]: true }));
+
+    try {
+      const res = await fetch(`${API_URL}/student/explain-simple`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${authToken}`,
+        },
+        body: JSON.stringify({
+          questionText: q.text,
+          answerText: q.answer,
+        }),
+      });
+
+      const data = await res.json();
+      if (res.ok) {
+        setSimpleExplanations((prev) => ({ ...prev, [q.id]: data.explanation }));
+      } else {
+        alert(data.error || 'Не удалось получить объяснение.');
+      }
+    } catch {
+      alert('Ошибка соединения с сервером.');
+    } finally {
+      setExplainingIds((prev) => ({ ...prev, [q.id]: false }));
     }
   };
 
@@ -169,35 +257,76 @@ export default function QuestionsPage({ subject, stats, onAddXp, token }) {
                 </h2>
                 <div className="space-y-3">
                   {block.questions.map((q, idx) => {
-                    const isOpen = !!openAnswers[q.id];
+                    const tab = activePrepTab[q.id] || null;
+                    // const isOpen = !!openAnswers[q.id];
+                    const isExplaining = !!explainingIds[q.id];
+                    const simpleText = simpleExplanations[q.id] || q.simpleExplanation;
                     return (
                       <div
                         key={q.id}
                         className="rounded-2xl bg-bg-main/70 border border-card overflow-hidden"
                       >
-                        <button
-                          onClick={() => toggleAnswer(q.id)}
-                          className="w-full text-left p-4 flex items-center justify-between gap-4 hover:bg-card/30 transition cursor-pointer"
-                        >
-                          <span className="font-semibold text-sm flex items-start gap-1.5">
+                        <div className="w-full p-4 flex flex-wrap items-center justify-between gap-3">
+                          <span className="font-semibold text-sm flex items-start gap-1.5 min-w-0 flex-1">
                             <span>{idx + 1}.</span>
                             <MarkdownRenderer content={q.text} />
                           </span>
-                          <span className="text-xs font-bold text-primary shrink-0">
-                            {isOpen ? (
-                              <span className="inline-flex items-center gap-1">
-                                Скрыть <FiChevronUp size={14} />
-                              </span>
-                            ) : (
-                              <span className="inline-flex items-center gap-1">
-                                Ответ <FiChevronDown size={14} />
-                              </span>
-                            )}
-                          </span>
-                        </button>
-                        {isOpen && (
-                          <div className="px-4 pb-4 pt-2 text-sm opacity-90 border-t border-card/50 bg-card/10 leading-relaxed">
+
+                          <div className="flex items-center gap-2 shrink-0">
+                            <button
+                              type="button"
+                              onClick={() => handleToggleSimpleExplanation(q)}
+                              disabled={isExplaining}
+                              className={`px-3 py-1.5 rounded-lg border text-xs font-bold transition cursor-pointer disabled:opacity-50 ${tab === 'ai'
+                                ? 'bg-indigo-500/25 text-indigo-200 border-indigo-400/50'
+                                : 'bg-primary/15 text-primary border-primary/30 hover:bg-primary/25'
+                                }`}
+                            >
+                              {isExplaining
+                                ? 'Думаю…'
+                                : tab === 'ai'
+                                  ? 'Скрыть ИИ'
+                                  : '✨ Объясни проще'}
+                            </button>
+
+                            <button
+                              type="button"
+                              onClick={() => handleTogglePrepAnswer(q.id)}
+                              className={`px-3 py-1.5 rounded-lg border text-xs font-bold transition cursor-pointer inline-flex items-center gap-1 ${tab === 'answer'
+                                ? 'bg-primary text-bg-main border-primary'
+                                : 'bg-card text-primary border-card hover:border-primary/40'
+                                }`}
+                            >
+                              {tab === 'answer' ? (
+                                <span>Скрыть <FiChevronUp size={14} /></span>
+                              ) : (
+                                <span>Ответ <FiChevronDown size={14} /></span>
+                              )}
+                            </button>
+                          </div>
+                        </div>
+
+                        {/* Показываем ТОЛЬКО эталонный ответ */}
+                        {tab === 'answer' && (
+                          <div className="px-4 pb-4 pt-3 text-sm opacity-90 border-t border-card/50 bg-card/10 leading-relaxed">
                             <MarkdownRenderer content={q.answer} />
+                          </div>
+                        )}
+                        {/* Показываем ТОЛЬКО объяснение от ИИ */}
+                        {tab === 'ai' && (
+                          <div className="px-4 pb-4 pt-3 text-sm border-t border-indigo-500/30 bg-indigo-950/30 leading-relaxed">
+                            {isExplaining ? (
+                              <div className="text-xs text-indigo-200 font-medium">
+                                ✨ ИИ готовит простое объяснение с примером…
+                              </div>
+                            ) : simpleText ? (
+                              <div className="space-y-1.5">
+                                <div className="text-xs font-bold uppercase tracking-wider text-indigo-300">
+                                  ✨ Простыми словами:
+                                </div>
+                                <MarkdownRenderer content={simpleText} />
+                              </div>
+                            ) : null}
                           </div>
                         )}
                       </div>
@@ -265,13 +394,15 @@ export default function QuestionsPage({ subject, stats, onAddXp, token }) {
                           {isChecking ? '🤖 ИИ анализирует ответ...' : '🤖 Проверить через ИИ'}
                         </button>
                       )}
-                      <button
-                        type="button"
-                        onClick={() => toggleAnswer(`ticket_${item.id}`)}
-                        className="px-4 py-2.5 rounded-xl bg-card hover:bg-secondary hover:text-bg-main text-xs font-bold transition cursor-pointer"
-                      >
-                        {isOpen ? 'Скрыть эталонный ответ' : 'Эталонный ответ'}
-                      </button>
+                      {currentAiResult?.status === 'correct' && (
+                        <button
+                          type="button"
+                          onClick={() => toggleAnswer(`ticket_${item.id}`)}
+                          className="px-4 py-2.5 rounded-xl bg-card hover:bg-secondary hover:text-bg-main text-xs font-bold transition cursor-pointer"
+                        >
+                          {isOpen ? 'Скрыть эталонный ответ' : 'Эталонный ответ'}
+                        </button>
+                      )}
                     </div>
                   </div>
 
@@ -306,7 +437,7 @@ export default function QuestionsPage({ subject, stats, onAddXp, token }) {
                     </div>
                   )}
 
-                  {isOpen && (
+                  {isOpen && currentAiResult?.status === 'correct' && (
                     <div className="mt-4 p-4 rounded-xl bg-bg-main border border-card text-sm leading-relaxed">
                       <div className="text-xs font-bold uppercase opacity-60 mb-1">Эталонный ответ:</div>
                       <MarkdownRenderer content={item.answer} />

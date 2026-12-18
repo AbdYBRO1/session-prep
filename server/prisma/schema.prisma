@@ -81,6 +81,7 @@ model BlockQuestion {
   id      Int    @id @default(autoincrement())
   text    String
   answer  String
+  simpleExplanation String?
   blockId Int
   block   Block  @relation(fields: [blockId], references: [id], onDelete: Cascade)
   updatedAt DateTime @default(now()) @updatedAt
@@ -117,4 +118,15 @@ model TestResult {
   student      Student  @relation(fields: [studentId], references: [id], onDelete: Cascade)
   subjectId    Int
   subject      Subject  @relation(fields: [subjectId], references: [id], onDelete: Cascade)
+}
+
+
+//9. Игра true false
+model TrueFalseQuestion {
+  id          Int      @id @default(autoincrement())
+  text        String   // Поддерживает Markdown и код
+  isTrue      Boolean  // true = Верно, false = Неверно
+  explanation String?  // Краткое пояснение для разбора ошибок
+  createdBy   String?
+  createdAt   DateTime @default(now())
 }

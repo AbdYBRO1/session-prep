@@ -1303,6 +1303,8 @@ app.post('/api/student/games/:id/leave', requireStudent, (req, res) => {
     if (game && (game.playerX.id === req.student.id || game.playerO.id === req.student.id)) {
         activeGames.delete(req.params.id);
     }
+
+    if (!game.winner && !game.isDraw) return res.status(400).json({ error: 'Нельзя выйти до окончания партии' });
     res.json({ success: true });
 });
 
@@ -1409,6 +1411,48 @@ app.post('/api/admin/import-json', requireAdmin, async (req, res) => {
     }
 });
 
+async function askOpenRouter(prompt, { json = false, temperature = 0.3 } = {}) {
+    const apiKey = process.env.OPENROUTER_API_KEY;
+    if (!apiKey) {
+        throw new Error('OPENROUTER_API_KEY не настроен на сервере.');
+    }
+
+    const res = await fetch('https://openrouter.ai/api/v1/chat/completions', {
+        method: 'POST',
+        headers: {
+            Authorization: `Bearer ${apiKey}`,
+            'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+            model: 'nvidia/nemotron-3-ultra-550b-a55b:free',
+            messages: [{ role: 'user', content: prompt }],
+            temperature,
+        }),
+    });
+
+    const data = await res.json();
+
+    if (!res.ok) {
+        console.error('Ошибка OpenRouter API:', data);
+        throw new Error(data?.error?.message || 'Ошибка ответа от OpenRouter API');
+    }
+
+    const content = data.choices?.[0]?.message?.content?.trim();
+    if (!content) {
+        throw new Error('Пустой ответ от ИИ.');
+    }
+
+    if (!json) return content;
+
+    // Убираем возможные markdown-обёртки ```json ... ``` перед JSON.parse
+    const cleaned = content
+        .replace(/^```(?:json)?\s*/i, '')
+        .replace(/\s*```$/, '')
+        .trim();
+
+    return JSON.parse(cleaned);
+}
+
 
 // Проверка ответа студента на вопрос из блока с помощью Gemini AI
 app.post('/api/student/check-answer', requireStudent, aiLimiter, async (req, res) => {
@@ -1419,13 +1463,10 @@ app.post('/api/student/check-answer', requireStudent, aiLimiter, async (req, res
             return res.status(400).json({ error: 'Напишите ваш ответ перед проверкой.' });
         }
 
+
+
         if (userAnswer.length > 2000) {
             return res.status(400).json({ error: 'Ответ слишком длинный (максимум 2000 символов).' });
-        }
-
-        const apiKey = process.env.GEMINI_API_KEY;
-        if (!apiKey) {
-            return res.status(500).json({ error: 'API-ключ ИИ не настроен на сервере.' });
         }
 
         const prompt = `Ты — доброжелательный и опытный преподаватель, помогающий студенту готовиться к экзамену.
@@ -1435,12 +1476,16 @@ app.post('/api/student/check-answer', requireStudent, aiLimiter, async (req, res
 Эталонный ответ: "${correctAnswer}"
 Ответ студента: "${userAnswer.trim()}"
 
-Верни ответ строго в формате JSON со следующими полями:
+Верни ответ СТРОГО в формате чистого JSON (без markdown-обёрток и лишнего текста) со следующими полями:
 - "status": одно из трёх значений:
   - "correct" (если ответ полностью верный или передаёт главную суть),
   - "partial" (если мысль правильная, но упущены важные детали или термины),
   - "incorrect" (если ответ неверный или не по теме).
 - "feedback": твой живой, поддерживающий комментарий для студента (2–4 предложения). Если всё верно — похвали; если "partial" или "incorrect" — мягко подскажи, какие именно пункты нужно уточнить или дополнить.`;
+        const apiKey = process.env.GEMINI_API_KEY;
+        if (!apiKey) {
+            return res.status(500).json({ error: 'API-ключ ИИ не настроен на сервере.' });
+        }
 
         const response = await fetch(
             `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key=${apiKey}`,
@@ -1478,6 +1523,258 @@ app.post('/api/student/check-answer', requireStudent, aiLimiter, async (req, res
     } catch (err) {
         console.error('Ошибка при проверке ответа через ИИ:', err);
         res.status(500).json({ error: 'Внутренняя ошибка сервера при проверке ответа.' });
+    }
+});
+
+// Объяснить вопрос и эталонный ответ простыми словами с примером
+app.post('/api/student/explain-simple', requireStudent, async (req, res) => {
+    try {
+        const { questionId, questionText, answerText } = req.body;
+        const id = Number(questionId);
+
+        if (!id && (!questionText || !answerText)) {
+            return res.status(400).json({ error: 'Не передан вопрос или ответ.' });
+        }
+
+        // 1. Проверяем, не сохранено ли объяснение уже в базе
+        if (id) {
+            const existing = await prisma.blockQuestion.findUnique({ where: { id } });
+            if (existing?.simpleExplanation) {
+                return res.json({ explanation: existing.simpleExplanation, cached: true });
+            }
+        }
+
+
+
+        const prompt = `Ты — терпеливый и понятный преподаватель. Объясни студенту этот экзаменационный вопрос и эталонный ответ МАКСИМАЛЬНО простыми словами, как будто объясняешь новичку.
+
+Требования:
+- Отвечай на том же языке, на котором написан вопрос.
+- Используй короткую аналогию из жизни или простой пример (если тема про код — добавь короткий понятный пример кода в \`\`\`язык ... \`\`\`).
+- Используй Markdown (**жирный** для ключевых мыслей, списки, короткие абзацы).
+- Не лей воду, уложись в 4–7 коротких предложений или пунктов.
+
+Вопрос: "${questionText}"
+Эталонный ответ: "${answerText}"`;
+
+        const explanation = await askOpenRouter(prompt, { json: false, temperature: 0.5 });
+
+        if (id) {
+            await prisma.blockQuestion.update({
+                where: { id },
+                data: { simpleExplanation: explanation },
+            });
+        }
+
+        res.json({ explanation, cached: false });
+    } catch (err) {
+        console.error('Ошибка при упрощении ответа через ИИ:', err);
+        res.status(502).json({
+            error: 'Не удалось получить объяснение от ИИ. Попробуйте ещё раз.',
+        });
+    }
+});
+
+
+
+// ==========================================
+// 8. МИНИ-ИГРА: СПРИНТ «ВЕРНО / НЕВЕРНО»
+// ==========================================
+
+// Получить до 15 случайных карточек (без поля isTrue)
+app.get('/api/student/games/sprint', requireStudent, async (req, res) => {
+    try {
+        const all = await prisma.trueFalseQuestion.findMany({
+            select: { id: true, text: true },
+        });
+
+        if (all.length === 0) {
+            return res.status(404).json({ error: 'В базе пока нет вопросов для спринта.' });
+        }
+
+        // Перемешивание Фишера–Йетса
+        for (let i = all.length - 1; i > 0; i--) {
+            const j = Math.floor(Math.random() * (i + 1));
+            [all[i], all[j]] = [all[j], all[i]];
+        }
+
+        const cards = all.slice(0, 15);
+        res.json({ cards, timeLimitSec: 120 });
+    } catch (err) {
+        console.error('Ошибка загрузки спринта:', err);
+        res.status(500).json({ error: 'Не удалось загрузить вопросы для спринта' });
+    }
+});
+
+// Проверить ответы спринта, начислить XP (2 за верный, макс 30) и вернуть ошибки
+app.post('/api/student/games/sprint/submit', requireStudent, async (req, res) => {
+    try {
+        const { answers } = req.body; // [{ questionId, answer: true | false }]
+        const safeAnswers = Array.isArray(answers) ? answers.slice(0, 15) : [];
+
+        const ids = safeAnswers.map((a) => Number(a.questionId)).filter(Boolean);
+        const questions = await prisma.trueFalseQuestion.findMany({
+            where: { id: { in: ids } },
+        });
+        const qMap = new Map(questions.map((q) => [q.id, q]));
+
+        let correctCount = 0;
+        const mistakes = [];
+
+        for (const item of safeAnswers) {
+            const q = qMap.get(Number(item.questionId));
+            if (!q) continue;
+
+            const userAnswer = Boolean(item.answer);
+            if (userAnswer === q.isTrue) {
+                correctCount++;
+            } else {
+                mistakes.push({
+                    id: q.id,
+                    text: q.text,
+                    userAnswer,
+                    correctAnswer: q.isTrue,
+                    explanation: q.explanation || '',
+                });
+            }
+        }
+
+        const earnedXp = Math.min(correctCount * 2, 30);
+
+        let updatedStudent = null;
+        if (earnedXp > 0) {
+            const student = await prisma.student.findUnique({ where: { id: req.student.id } });
+            if (student) {
+                const synced = await calculateNewStreak(student);
+                const newXp = synced.xp + earnedXp;
+                updatedStudent = await prisma.student.update({
+                    where: { id: synced.id },
+                    data: { xp: newXp, level: Math.floor(newXp / 100) + 1 },
+                });
+            }
+        }
+
+        res.json({
+            answeredCount: safeAnswers.length,
+            correctCount,
+            wrongCount: mistakes.length,
+            earnedXp,
+            mistakes,
+            xp: updatedStudent?.xp,
+            level: updatedStudent?.level,
+        });
+    } catch (err) {
+        console.error('Ошибка проверки спринта:', err);
+        res.status(500).json({ error: 'Ошибка при проверке результатов спринта' });
+    }
+});
+
+
+// Сдаться в партии «Крестики-нолики» — победа и +25 XP уходят сопернику
+app.post('/api/student/games/:id/surrender', requireStudent, async (req, res) => {
+    try {
+        const game = games.get(req.params.id); // или ваш Map / массив активных игр
+        if (!game) return res.status(404).json({ error: 'Партия не найдена' });
+
+        if (game.winner || game.isDraw) {
+            return res.json(game);
+        }
+
+        const isX = game.playerX.id === req.student.id;
+        const isO = game.playerO.id === req.student.id;
+        if (!isX && !isO) {
+            return res.status(403).json({ error: 'Вы не участник этой партии' });
+        }
+
+        const winnerSymbol = isX ? 'O' : 'X';
+        const winnerPlayer = isX ? game.playerO : game.playerX;
+
+        game.winner = winnerSymbol;
+        game.winnerName = winnerPlayer.name;
+        game.surrenderedBy = req.student.id;
+
+        // Начисляем +25 XP сопернику
+        const opponent = await prisma.student.findUnique({ where: { id: winnerPlayer.id } });
+        if (opponent) {
+            const synced = await calculateNewStreak(opponent);
+            const newXp = synced.xp + 25;
+            await prisma.student.update({
+                where: { id: synced.id },
+                data: { xp: newXp, level: Math.floor(newXp / 100) + 1 },
+            });
+        }
+
+        res.json(game);
+    } catch (err) {
+        console.error('Ошибка при сдаче в крестиках-ноликах:', err);
+        res.status(500).json({ error: 'Не удалось обработать сдачу' });
+    }
+});
+
+// --- Админ: управление вопросами «Верно / Неверно» ---
+app.get('/api/admin/true-false', requireAdmin, async (req, res) => {
+    const list = await prisma.trueFalseQuestion.findMany({ orderBy: { id: 'desc' } });
+    res.json(list);
+});
+
+app.post('/api/admin/true-false', requireAdmin, async (req, res) => {
+    try {
+        const { text, isTrue, explanation } = req.body;
+        if (!text?.trim()) return res.status(400).json({ error: 'Введите текст вопроса' });
+
+        const created = await prisma.trueFalseQuestion.create({
+            data: {
+                text: text.trim(),
+                isTrue: Boolean(isTrue),
+                explanation: explanation?.trim() || null,
+                createdBy: req.admin.email,
+            },
+        });
+        res.json(created);
+    } catch {
+        res.status(500).json({ error: 'Не удалось добавить вопрос' });
+    }
+});
+
+app.delete('/api/admin/true-false/:id', requireAdmin, async (req, res) => {
+    try {
+        await prisma.trueFalseQuestion.delete({ where: { id: Number(req.params.id) } });
+        res.json({ success: true });
+    } catch {
+        res.status(500).json({ error: 'Не удалось удалить вопрос' });
+    }
+});
+
+
+// Массовый импорт вопросов «Верно / Неверно» из JSON
+app.post('/api/admin/true-false/import', requireAdmin, async (req, res) => {
+    try {
+        const { questions } = req.body;
+        if (!Array.isArray(questions) || questions.length === 0) {
+            return res.status(400).json({ error: 'Передайте непустой массив вопросов в поле questions.' });
+        }
+
+        const prepared = questions
+            .filter((q) => q && typeof q.text === 'string' && q.text.trim())
+            .map((q) => ({
+                text: q.text.trim(),
+                isTrue: Boolean(q.isTrue),
+                explanation: q.explanation ? String(q.explanation).trim() : null,
+                createdBy: req.admin.email,
+            }));
+
+        if (prepared.length === 0) {
+            return res.status(400).json({ error: 'В JSON не найдено ни одного корректного вопроса (нужно поле text).' });
+        }
+
+        const result = await prisma.trueFalseQuestion.createMany({
+            data: prepared,
+        });
+
+        res.json({ importedCount: result.count });
+    } catch (err) {
+        console.error('Ошибка импорта вопросов спринта:', err);
+        res.status(500).json({ error: 'Не удалось импортировать JSON' });
     }
 });
 
