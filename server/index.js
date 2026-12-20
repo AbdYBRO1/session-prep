@@ -1454,6 +1454,45 @@ async function askOpenRouter(prompt, { json = false, temperature = 0.3 } = {}) {
 }
 
 
+async function callGemini(prompt) {
+    const apiKey = process.env.GEMINI_API_KEY;
+    if (!apiKey) {
+        throw new Error('GEMINI_API_KEY не задан в файле .env');
+    }
+
+    const model = process.env.GEMINI_MODEL || 'gemini-2.5-flash';
+    const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`;
+
+    const response = await fetch(url, {
+        method: 'POST',
+        headers: {
+            'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+            contents: [
+                {
+                    parts: [{ text: prompt }],
+                },
+            ],
+        }),
+    });
+
+    const data = await response.json();
+
+    if (!response.ok) {
+        console.error('Ошибка Gemini API:', data);
+        throw new Error(data.error?.message || `Ошибка Gemini API: ${response.status}`);
+    }
+
+    const text = data.candidates?.[0]?.content?.parts?.[0]?.text;
+    if (!text) {
+        throw new Error('Gemini вернул пустой ответ');
+    }
+
+    return text.trim();
+}
+
+
 // Проверка ответа студента на вопрос из блока с помощью Gemini AI
 app.post('/api/student/check-answer', requireStudent, aiLimiter, async (req, res) => {
     try {
@@ -1562,7 +1601,7 @@ app.post('/api/student/explain-simple', requireStudent, async (req, res) => {
 Вопрос: "${questionText}"
 Эталонный ответ: "${answerText}"`;
 
-        const explanation = await askOpenRouter(prompt, { json: false, temperature: 0.5 });
+        const explanation = await callGemini(prompt);
 
         if (id) {
             await prisma.blockQuestion.update({
