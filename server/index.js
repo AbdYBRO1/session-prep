@@ -1412,7 +1412,7 @@ app.post('/api/admin/import-json', requireAdmin, async (req, res) => {
 });
 
 async function askOpenRouter(prompt, { json = false, temperature = 0.3 } = {}) {
-    const apiKey = process.env.OPENROUTER_API_KEY;
+    const apiKey = process.env.GEMINI_API_KEY || process.env.OPENROUTER_API_KEY;
     if (!apiKey) {
         throw new Error('OPENROUTER_API_KEY не настроен на сервере.');
     }
