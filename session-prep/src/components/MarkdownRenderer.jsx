@@ -1,6 +1,12 @@
 import ReactMarkdown from 'react-markdown';
+import remarkGfm from 'remark-gfm';
+import remarkMath from 'remark-math';
+import rehypeKatex from 'rehype-katex';
+import 'katex/dist/katex.min.css';
 import { Prism as SyntaxHighlighter } from 'react-syntax-highlighter';
 import { vscDarkPlus } from 'react-syntax-highlighter/dist/esm/styles/prism';
+import MermaidChart from './MermaidChart';
+import MathChart from './MathChart';
 
 export default function MarkdownRenderer({ content, className = '' }) {
   if (!content) return null;
@@ -11,6 +17,8 @@ export default function MarkdownRenderer({ content, className = '' }) {
   return (
     <div className={`markdown-content leading-relaxed ${className}`}>
       <ReactMarkdown
+        remarkPlugins={[remarkGfm, remarkMath]}
+        rehypePlugins={[rehypeKatex]}
         components={{
           // Убираем внешнюю обёртку <pre>, чтобы не было двойных отступов
           pre: ({ children }) => <>{children}</>,
@@ -18,6 +26,14 @@ export default function MarkdownRenderer({ content, className = '' }) {
             const match = /language-(\w+)/.exec(codeClass || '');
             const codeText = String(children).replace(/\n$/, '');
 
+
+            if (match?.[1] === 'mermaid') {
+              return <MermaidChart chart={String(children).replace(/\n$/, '')} />;
+            }
+
+            if (match?.[1] === 'chart') {
+              return <MathChart rawConfig={String(children).trim()}/>;
+            }
             // Многострочный код с указанным языком (```cpp ... ```)
             if (match) {
               return (
