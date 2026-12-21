@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { FiBookOpen, FiEdit2, FiTrash2, FiX, FiCheckSquare, FiUser } from 'react-icons/fi';
+import { FiBookOpen, FiEdit2, FiTrash2, FiX, FiCheckSquare, FiUser, FiSearch, FiChevronRight, FiArrowLeft } from 'react-icons/fi';
 import MarkdownRenderer from '../../components/MarkdownRenderer';
 
 export default function AdminContent({
@@ -13,6 +13,9 @@ export default function AdminContent({
 }) {
     const [activeSubjectId, setActiveSubjectId] = useState(subjects[0]?.id || null);
     const [activeTab, setActiveTab] = useState('blocks');
+    const [subjectSearch, setSubjectSearch] = useState('');
+    const [openBlockId, setOpenBlockId] = useState(null);
+    const [questionSearch, setQuestionSearch] = useState('');
 
     // Создание и редактирование предмета
     const [newSubjTitle, setNewSubjTitle] = useState('');
@@ -47,6 +50,15 @@ export default function AdminContent({
     // ОБРАБОТЧИКИ ДЛЯ ПРЕДМЕТОВ, БЛОКОВ И ВОПРОСОВ
     // ========================================================
     const activeSubject = subjects.find((s) => s.id === activeSubjectId) || subjects[0];
+
+    const filteredSubjects = subjects.filter((s) =>
+        s.title.toLowerCase().includes(subjectSearch.trim().toLowerCase())
+    );
+    const openBlock = activeSubject?.blocks.find((b) => b.id === openBlockId);
+    const query = questionSearch.trim().toLowerCase();
+    const filteredQuestions = (openBlock?.questions || []).filter((q) =>
+        `${q.text} ${q.answer}`.toLowerCase().includes(query)
+    );
 
     const handleAddSubject = async (e) => {
         e.preventDefault();
@@ -95,7 +107,7 @@ export default function AdminContent({
 
     const handleDeleteSubject = async (id) => {
         if (!window.confirm('Удалить дисциплину вместе со всеми блоками и тестами?')) return;
-        await fetch(`${apiAdmin}/subjects/${id}`, {
+        const res = await fetch(`${apiAdmin}/subjects/${id}`, {
             method: 'DELETE',
             headers: authHeaders,
         });
@@ -137,7 +149,7 @@ export default function AdminContent({
     };
 
     const handleDeleteBlock = async (blockId) => {
-        await fetch(`${apiAdmin}/blocks/${blockId}`, {
+        const res = await fetch(`${apiAdmin}/blocks/${blockId}`, {
             method: 'DELETE',
             headers: authHeaders,
         });
@@ -190,7 +202,7 @@ export default function AdminContent({
     };
 
     const handleDeleteQuestion = async (questionId) => {
-        await fetch(`${apiAdmin}/block-questions/${questionId}`, {
+        const res = await fetch(`${apiAdmin}/block-questions/${questionId}`, {
             method: 'DELETE',
             headers: authHeaders,
         });
@@ -238,7 +250,7 @@ export default function AdminContent({
     };
 
     const handleDeleteTestSet = async (id) => {
-        await fetch(`${apiAdmin}/test-sets/${id}`, {
+        const res = await fetch(`${apiAdmin}/test-sets/${id}`, {
             method: 'DELETE',
             headers: authHeaders,
         });
@@ -330,9 +342,21 @@ export default function AdminContent({
                     <h2 className="text-xs font-bold tracking-wider opacity-75 mb-3">
                         Дисциплины ({subjects.length})
                     </h2>
-
-                    <div className="space-y-2 mb-5">
-                        {subjects.map((subj) => {
+                    <div className="relative mb-3">
+                        <FiSearch size={15} className="absolute left-3 top-1/2 -translate-y-1/2 opacity-60 pointer-events-none" />
+                        <input
+                            type="search"
+                            value={subjectSearch}
+                            onChange={(e) => setSubjectSearch(e.target.value)}
+                            placeholder="Поиск предмета"
+                            className="w-full pl-9 pr-3 py-2 text-sm rounded-xl bg-bg-main border border-card outline-none focus:border-primary"
+                        />
+                    </div>
+                    <div className="space-y-2 mb-5 max-h-[50vh] overflow-y-auto">
+                        {filteredSubjects.length === 0 && (
+                            <p className="text-xs opacity-60">Предметы не найдены</p>
+                        )}
+                        {filteredSubjects.map((subj) => {
                             const isSelected = activeSubject?.id === subj.id;
                             const canDelete =
                                 adminInfo?.isSuper || !subj.createdBy || subj.createdBy === adminInfo?.email;
@@ -340,14 +364,16 @@ export default function AdminContent({
                             const selectSubject = () => {
                                 setActiveSubjectId(subj.id);
                                 setEditingSubject(null);
+                                setOpenBlockId(null);
+                                setQuestionSearch('');
                             };
 
                             return (
                                 <div
                                     key={subj.id}
                                     className={`rounded-xl border transition ${isSelected
-                                            ? 'bg-primary text-bg-main border-primary shadow-sm'
-                                            : 'bg-bg-main/60 border-card hover:border-primary/60'
+                                        ? 'bg-primary text-bg-main border-primary shadow-sm'
+                                        : 'bg-bg-main/60 border-card hover:border-primary/60'
                                         }`}
                                 >
                                     {/* Верх: название предмета + кнопки действий */}
@@ -497,8 +523,8 @@ export default function AdminContent({
                                     <button
                                         onClick={() => setActiveTab('blocks')}
                                         className={`shrink-0 whitespace-nowrap px-4 py-2 rounded-lg text-xs font-bold transition cursor-pointer ${activeTab === 'blocks'
-                                                ? 'bg-primary text-bg-main'
-                                                : 'opacity-75 hover:opacity-100'
+                                            ? 'bg-primary text-bg-main'
+                                            : 'opacity-75 hover:opacity-100'
                                             }`}
                                     >
                                         <span className="inline-flex items-center gap-1.5"><FiBookOpen size={14} /> Блоки и вопросы ({activeSubject.blocks.length})</span>
@@ -506,8 +532,8 @@ export default function AdminContent({
                                     <button
                                         onClick={() => setActiveTab('tests')}
                                         className={`shrink-0 whitespace-nowrap px-4 py-2 rounded-lg text-xs font-bold transition cursor-pointer ${activeTab === 'tests'
-                                                ? 'bg-primary text-bg-main'
-                                                : 'opacity-75 hover:opacity-100'
+                                            ? 'bg-primary text-bg-main'
+                                            : 'opacity-75 hover:opacity-100'
                                             }`}
                                     >
                                         <span className="inline-flex items-center gap-1.5"><FiCheckSquare size={14} /> Тесты ({activeSubject.testSets?.length || 0})</span>
@@ -519,27 +545,80 @@ export default function AdminContent({
                         {/* ВКЛАДКА 1: БЛОКИ И ВОПРОСЫ */}
                         {activeTab === 'blocks' && (
                             <div className="space-y-6">
-                                <form
-                                    onSubmit={handleAddBlock}
-                                    className="bg-surface/80 backdrop-blur-sm rounded-2xl p-5 border border-card flex flex-col sm:flex-row gap-3"
-                                >
-                                    <input
-                                        type="text"
-                                        value={newBlockTitle}
-                                        onChange={(e) => setNewBlockTitle(e.target.value)}
-                                        placeholder="Название нового блока (например: Блок 3: Сетевые протоколы)"
-                                        className="flex-1 px-4 py-2.5 text-sm rounded-xl bg-bg-main border border-card outline-none focus:border-primary"
-                                    />
-                                    <button
-                                        type="submit"
-                                        className="px-5 py-2.5 rounded-xl bg-primary text-bg-main text-sm font-bold hover:bg-secondary transition cursor-pointer shrink-0"
+                                {!openBlock && (
+                                    <form
+                                        onSubmit={handleAddBlock}
+                                        className="bg-surface/80 backdrop-blur-sm rounded-2xl p-5 border border-card flex flex-col sm:flex-row gap-3"
                                     >
-                                        + Добавить блок
-                                    </button>
-                                </form>
+                                        <input
+                                            type="text"
+                                            value={newBlockTitle}
+                                            onChange={(e) => setNewBlockTitle(e.target.value)}
+                                            placeholder="Название нового блока (например: Блок 3: Сетевые протоколы)"
+                                            className="flex-1 px-4 py-2.5 text-sm rounded-xl bg-bg-main border border-card outline-none focus:border-primary"
+                                        />
+                                        <button
+                                            type="submit"
+                                            className="px-5 py-2.5 rounded-xl bg-primary text-bg-main text-sm font-bold hover:bg-secondary transition cursor-pointer shrink-0"
+                                        >
+                                            + Добавить блок
+                                        </button>
+                                    </form>
+                                )}
+                                {/* Список блоков */}
+                                {
+                                    !openBlock && (
+                                        <div className="space-y-2">
+                                            {activeSubject.blocks.length === 0 && (
+                                                <p className="text-sm opacity-60">Блоков пока нет</p>
+                                            )}
+                                            {activeSubject.blocks.map((b) => (
+                                                <button
+                                                    key={b.id}
+                                                    type="button"
+                                                    onClick={() => {
+                                                        setOpenBlockId(b.id);
+                                                        setQuestionSearch('');
+                                                    }}
+                                                    className="w-full flex items-center justify-between gap-3 p-4 rounded-2xl bg-surface/80 border border-card hover:border-primary text-left transition cursor-pointer"
+                                                >
+                                                    <span className="font-bold text-primary">{b.title}</span>
+                                                    <span className="flex items-center gap-2 text-xs opacity-70 shrink-0">
+                                                        {b.questions.length} вопр. <FiChevronRight size={16} />
+                                                    </span>
+                                                </button>
+                                            ))}
+                                        </div>
+                                    )
+                                }
 
-                                {activeSubject.blocks.map((block) => {
+                                {/* Назад и поиск по вопросам */}
+                                {
+                                    openBlock && (
+                                        <div className="space-y-3">
+                                            <button
+                                                type="button"
+                                                onClick={() => setOpenBlockId(null)}
+                                                className="inline-flex items-center gap-1.5 text-sm font-bold text-primary cursor-pointer"
+                                            >
+                                                <FiArrowLeft size={15} /> Все блоки
+                                            </button>
+                                            <input
+                                                type="search"
+                                                value={questionSearch}
+                                                onChange={(e) => setQuestionSearch(e.target.value)}
+                                                placeholder="Поиск по вопросам и ответам"
+                                                className="w-full px-4 py-2.5 text-sm rounded-xl bg-bg-main border border-card outline-none focus:border-primary"
+                                            />
+                                            {filteredQuestions.length === 0 && (
+                                                <p className="text-sm opacity-60">Вопросы не найдены</p>
+                                            )}
+                                        </div>
+                                    )
+                                }
+                                {(openBlock ? [openBlock] : []).map((block) => {
                                     const form = questionForms[block.id] || { text: '', answer: '' };
+
                                     return (
                                         <div
                                             key={block.id}
@@ -593,7 +672,7 @@ export default function AdminContent({
                                             )}
 
                                             <div className="space-y-3 mb-5">
-                                                {block.questions.map((q, idx) =>
+                                                {filteredQuestions.map((q) =>
                                                     editingBlockQuestion?.id === q.id ? (
                                                         <form
                                                             key={q.id}
@@ -643,12 +722,14 @@ export default function AdminContent({
                                                             key={q.id}
                                                             className="p-4 rounded-xl bg-bg-main/70 border border-card flex flex-col sm:flex-row sm:items-start justify-between gap-3 sm:gap-4"
                                                         >
-                                                            <div>
-                                                                <p className="font-semibold text-sm">
-                                                                    {idx + 1}.
+                                                            <div className="min-w-0">
+                                                                <div className="font-semibold text-sm">
+                                                                    {block.questions.indexOf(q) + 1}.
                                                                     <MarkdownRenderer content={q.text} />
-                                                                </p>
-                                                                <p className="text-xs opacity-75 mt-1"><MarkdownRenderer content={q.answer} /></p>
+                                                                </div>
+                                                                <div className="text-xs opacity-75 mt-1">
+                                                                    <MarkdownRenderer content={q.answer} />
+                                                                </div>
                                                             </div>
                                                             <div className="flex items-center gap-2 shrink-0">
                                                                 <button
@@ -743,8 +824,8 @@ export default function AdminContent({
                                                         <div
                                                             key={ts.id}
                                                             className={`flex items-center gap-2 px-4 py-2 rounded-xl border text-sm transition ${isSelected
-                                                                    ? 'bg-primary text-bg-main border-primary font-bold'
-                                                                    : 'bg-surface/80 backdrop-blur-sm border-card hover:border-primary/60'
+                                                                ? 'bg-primary text-bg-main border-primary font-bold'
+                                                                : 'bg-surface/80 backdrop-blur-sm border-card hover:border-primary/60'
                                                                 }`}
                                                         >
                                                             <button
@@ -988,11 +1069,11 @@ export default function AdminContent({
                                                                     <span className="text-xs font-bold px-2 py-0.5 rounded bg-card text-primary">
                                                                         {t.isMultiple ? 'Несколько ответов' : 'Один ответ'}
                                                                     </span>
-                                                                    <p className="font-bold text-sm mt-1.5">
+                                                                    <div className="font-bold text-sm mt-1.5">
                                                                         {idx + 1}.
                                                                         <MarkdownRenderer content={t.text} />
-                                                                    </p>
-                                                                    <p className="text-xs text-emerald-400 mt-1">
+                                                                    </div>
+                                                                    <div className="text-xs text-emerald-400 mt-1">
                                                                         Верно:{' '}
                                                                         {t.options
                                                                             .filter((o) => o.isCorrect)
@@ -1002,7 +1083,7 @@ export default function AdminContent({
                                                                                     {index < t.options.filter((o) => o.isCorrect).length - 1 && ', '}
                                                                                 </span>
                                                                             ))}
-                                                                    </p>
+                                                                    </div>
                                                                 </div>
 
                                                                 <div className="flex items-center gap-3 shrink-0">

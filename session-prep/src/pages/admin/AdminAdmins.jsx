@@ -97,6 +97,18 @@ export default function AdminAdmins({
     }
   };
 
+  const handleImportFile = async (e) => {
+    const file = e.target.files?.[0];
+    e.target.value = ''; // чтобы можно было выбрать тот же файл снова
+    if (!file) return;
+    try {
+      setImportJsonText(await file.text());
+      setImportStatus(`📄 Файл «${file.name}» загружен. Проверьте и нажмите «Загрузить в базу».`);
+    } catch {
+      setImportStatus('❌ Не удалось прочитать файл.');
+    }
+  };
+
   const importCheck = (() => {
     if (!importJsonText.trim()) return null;
     try {
@@ -260,6 +272,16 @@ export default function AdminAdmins({
               {isImporting ? 'Загрузка в базу...' : 'Загрузить в базу'}
             </button>
 
+            <label className="px-5 py-2.5 rounded-xl bg-card border border-primary/40 text-primary text-xs font-bold hover:bg-primary hover:text-bg-main focus-within:ring-2 focus-within:ring-primary transition cursor-pointer">
+              📂 Импорт из файла
+              <input
+                type="file"
+                accept=".json,application/json"
+                onChange={handleImportFile}
+                className="sr-only"
+              />
+            </label>
+
             {importJsonText && (
               <button
                 type="button"
@@ -288,11 +310,10 @@ export default function AdminAdmins({
             return (
               <div
                 key={adm.id}
-                className={`p-4 rounded-2xl border flex items-center justify-between gap-4 transition ${
-                  isMe
+                className={`p-4 rounded-2xl border flex items-center justify-between gap-4 transition ${isMe
                     ? 'bg-primary/10 border-primary/50'
                     : 'bg-bg-main/70 border-card hover:border-primary/40'
-                }`}
+                  }`}
               >
                 <div className="flex items-center gap-3 min-w-0">
                   <span className="w-10 h-10 rounded-xl bg-gradient-to-br from-primary to-secondary text-bg-main flex items-center justify-center shrink-0">

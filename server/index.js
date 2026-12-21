@@ -984,7 +984,6 @@ app.post('/api/admin/messages', requireAdmin, async (req, res) => {
         if (!text || !text.trim()) {
             return res.status(400).json({ error: 'Пустое сообщение' });
         }
-        const admin = await prisma.admin.findFirst();
 
         const adminName = req.admin.name || req.admin.email;
         const roleBadge = req.admin.isSuper ? ' • Главный админ' : '';
@@ -1170,6 +1169,9 @@ app.get('/api/student/games/lobby', requireStudent, async (req, res) => {
 // Отправить приглашение на игру другому студенту
 app.post('/api/student/games/invite', requireStudent, async (req, res) => {
     const toId = Number(req.body.toStudentId);
+    if (toId === req.student.id) {
+        return res.status(400).json({ error: 'Нельзя пригласить себя' });
+    }
     const fromPlayer = onlineStudents.get(req.student.id);
     const toPlayer = onlineStudents.get(toId);
 
@@ -1300,11 +1302,15 @@ app.post('/api/student/games/:id/move', requireStudent, async (req, res) => {
 // Выйти из завершённой или текущей игры обратно в лобби
 app.post('/api/student/games/:id/leave', requireStudent, (req, res) => {
     const game = activeGames.get(req.params.id);
-    if (game && (game.playerX.id === req.student.id || game.playerO.id === req.student.id)) {
-        activeGames.delete(req.params.id);
+    if (!game) return res.json({ success: true });
+    if (game.playerX.id !== req.student.id && game.playerO.id !== req.student.id) {
+        return res.status(403).json({ error: 'Вы не участник этой партии' });
+    }
+    if (!game.winner && !game.isDraw) {
+        return res.status(400).json({ error: 'Нельзя выйти до окончания партии' });
     }
 
-    if (!game.winner && !game.isDraw) return res.status(400).json({ error: 'Нельзя выйти до окончания партии' });
+    activeGames.delete(game.id);
     res.json({ success: true });
 });
 
@@ -1411,47 +1417,7 @@ app.post('/api/admin/import-json', requireAdmin, async (req, res) => {
     }
 });
 
-async function askOpenRouter(prompt, { json = false, temperature = 0.3 } = {}) {
-    const apiKey = process.env.GEMINI_API_KEY || process.env.OPENROUTER_API_KEY;
-    if (!apiKey) {
-        throw new Error('OPENROUTER_API_KEY не настроен на сервере.');
-    }
 
-    const res = await fetch('https://openrouter.ai/api/v1/chat/completions', {
-        method: 'POST',
-        headers: {
-            Authorization: `Bearer ${apiKey}`,
-            'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
-            model: 'nvidia/nemotron-3-ultra-550b-a55b:free',
-            messages: [{ role: 'user', content: prompt }],
-            temperature,
-        }),
-    });
-
-    const data = await res.json();
-
-    if (!res.ok) {
-        console.error('Ошибка OpenRouter API:', data);
-        throw new Error(data?.error?.message || 'Ошибка ответа от OpenRouter API');
-    }
-
-    const content = data.choices?.[0]?.message?.content?.trim();
-    if (!content) {
-        throw new Error('Пустой ответ от ИИ.');
-    }
-
-    if (!json) return content;
-
-    // Убираем возможные markdown-обёртки ```json ... ``` перед JSON.parse
-    const cleaned = content
-        .replace(/^```(?:json)?\s*/i, '')
-        .replace(/\s*```$/, '')
-        .trim();
-
-    return JSON.parse(cleaned);
-}
 
 
 async function callGemini(prompt) {
@@ -1566,7 +1532,7 @@ app.post('/api/student/check-answer', requireStudent, aiLimiter, async (req, res
 });
 
 // Объяснить вопрос и эталонный ответ простыми словами с примером
-app.post('/api/student/explain-simple', requireStudent, async (req, res) => {
+app.post('/api/student/explain-simple', requireStudent, aiLimiter, async (req, res) => {
     try {
         const { questionId, questionText, answerText } = req.body;
         const id = Number(questionId);
@@ -1575,12 +1541,17 @@ app.post('/api/student/explain-simple', requireStudent, async (req, res) => {
             return res.status(400).json({ error: 'Не передан вопрос или ответ.' });
         }
 
+        let question = questionText;
+        let answer = answerText;
         // 1. Проверяем, не сохранено ли объяснение уже в базе
         if (id) {
             const existing = await prisma.blockQuestion.findUnique({ where: { id } });
-            if (existing?.simpleExplanation) {
+            if (!existing) return res.status(404).json({ error: 'Вопрос не найден' });
+            if (existing.simpleExplanation) {
                 return res.json({ explanation: existing.simpleExplanation, cached: true });
             }
+            question = existing.text;
+            answer = existing.answer;
         }
 
 
@@ -1598,8 +1569,8 @@ app.post('/api/student/explain-simple', requireStudent, async (req, res) => {
 - Добавляй схему или график только если они реально помогают понять ответ.
 - Не лей воду: уложись в 4–7 коротких предложений или пунктов.
 
-Вопрос: "${questionText}"
-Эталонный ответ: "${answerText}"`;
+Вопрос: "${question}"
+Эталонный ответ: "${answer}"`;
 
         const explanation = await callGemini(prompt);
 
@@ -1654,7 +1625,9 @@ app.get('/api/student/games/sprint', requireStudent, async (req, res) => {
 app.post('/api/student/games/sprint/submit', requireStudent, async (req, res) => {
     try {
         const { answers } = req.body; // [{ questionId, answer: true | false }]
-        const safeAnswers = Array.isArray(answers) ? answers.slice(0, 15) : [];
+        const safeAnswers = Array.isArray(answers)
+            ? [...new Map(answers.map((a) => [Number(a?.questionId), a])).values()].slice(0, 15)
+            : [];
 
         const ids = safeAnswers.map((a) => Number(a.questionId)).filter(Boolean);
         const questions = await prisma.trueFalseQuestion.findMany({
@@ -1717,7 +1690,7 @@ app.post('/api/student/games/sprint/submit', requireStudent, async (req, res) =>
 // Сдаться в партии «Крестики-нолики» — победа и +25 XP уходят сопернику
 app.post('/api/student/games/:id/surrender', requireStudent, async (req, res) => {
     try {
-        const game = games.get(req.params.id); // или ваш Map / массив активных игр
+        const game = activeGames.get(req.params.id); // или ваш Map / массив активных игр
         if (!game) return res.status(404).json({ error: 'Партия не найдена' });
 
         if (game.winner || game.isDraw) {
