@@ -26,6 +26,25 @@ export default function MathChart({ rawConfig }) {
             return { parsed: obj, data: obj.points, error: null };
         }
 
+        // 2. Егер ИИ Chart.js форматын жіберсе (data.labels + data.datasets)
+        if (Array.isArray(obj.data?.labels) && Array.isArray(obj.data?.datasets?.[0]?.data)) {
+            const ds = obj.data.datasets[0];
+            const converted = obj.data.labels
+                .map((label, i) => ({
+                    x: Number.isFinite(Number(label)) ? Number(label) : label,
+                    y: Number(ds.data[i]),
+                }))
+                .filter((pt) => Number.isFinite(pt.y));
+
+            if (converted.length > 0) {
+                return {
+                    parsed: { ...obj, title: obj.title || ds.label || '' },
+                    data: converted,
+                    error: null,
+                };
+            }
+        }
+
         if (typeof obj.expr === 'string') {
             const min = obj.xMin ?? -5;
             const max = obj.xMax ?? 5;
