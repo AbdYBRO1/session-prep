@@ -1353,23 +1353,57 @@ app.post('/api/admin/import-json', requireAdmin, async (req, res) => {
             // Добавляем блоки с вопросами
             if (Array.isArray(subj.blocks)) {
                 for (const b of subj.blocks) {
-                    if (!b.title?.trim()) continue;
-                    await prisma.block.create({
-                        data: {
-                            title: b.title.trim(),
+                    const blockTitle = b.title?.trim();
+                    if (!blockTitle) continue;
+
+                    let block = await prisma.block.findFirst({
+                        where: {
                             subjectId: targetSubject.id,
-                            createdBy: authorEmail,
-                            questions: {
-                                create: (b.questions || [])
-                                    .filter((q) => q.text?.trim() && q.answer?.trim())
-                                    .map((q) => ({
-                                        text: q.text.trim(),
-                                        answer: q.answer.trim(),
-                                    })),
-                            },
+                            title: { equals: blockTitle, mode: 'insensitive' },
                         },
                     });
-                    createdBlocks++;
+
+                    if (!block) {
+                        block = await prisma.block.create({
+                            data: {
+                                title: blockTitle,
+                                subjectId: targetSubject.id,
+                                createdBy: authorEmail,
+                            },
+                        });
+                        createdBlocks++;
+                    }
+
+                    for (const q of b.questions || []) {
+                        const qText = q.text?.trim();
+                        const qAnswer = q.answer?.trim();
+                        if (!qText || !qAnswer) continue;
+
+                        const existingQuestion = await prisma.blockQuestion.findFirst({
+                            where: {
+                                blockId: block.id,
+                                text: qText,
+                            },
+                        });
+
+                        if (existingQuestion) {
+                            await prisma.blockQuestion.update({
+                                where: { id: existingQuestion.id },
+                                data: {
+                                    answer: qAnswer,
+                                    simpleExplanation: null, // сбрасываем кэш ИИ, если ответ обновился
+                                },
+                            });
+                        } else {
+                            await prisma.blockQuestion.create({
+                                data: {
+                                    blockId: block.id,
+                                    text: qText,
+                                    answer: qAnswer,
+                                },
+                            });
+                        }
+                    }
                 }
             }
 
